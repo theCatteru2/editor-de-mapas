@@ -1,0 +1,3390 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Editor de Mapas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=JetBrains+Mono:wght@500;600&family=Oswald:wght@600;700&family=Playfair+Display:ital,wght@0,700;1,700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --surface: #1b1d22;
+      --surface-2: #252830;
+      --surface-hover: #303440;
+      --border: #363b47;
+      --text: #f1f3f7;
+      --muted: #9aa1b2;
+      --accent: #3b82f6;
+      --accent-dark: #2563eb;
+      --ok: #10b981;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #101216; color: var(--text);
+      user-select: none; -webkit-user-select: none;
+    }
+
+    #mapCanvas {
+      display: block; width: 100%; height: 100%;
+      touch-action: none; cursor: grab;
+    }
+    #mapCanvas.cursor-crosshair { cursor: crosshair; }
+    #mapCanvas.cursor-grabbing { cursor: grabbing; }
+
+    /* Superficies sólidas, nítidas y táctiles (sin glassmorphism) */
+    .dock-bar {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .tool-btn {
+      width: 44px; height: 44px;
+      border-radius: 10px;
+      background: transparent;
+      border: 2px solid transparent;
+      color: var(--muted);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.12s, color 0.12s, border-color 0.12s;
+      flex-shrink: 0;
+    }
+    .tool-btn:hover { background: var(--surface-2); color: var(--text); }
+    .tool-btn:active { transform: scale(0.94); }
+    .tool-btn.active {
+      background: var(--accent);
+      border-color: #60a5fa;
+      color: #ffffff;
+    }
+
+    .chip-btn {
+      background: var(--surface-2);
+      border: 1.5px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: background 0.1s, border-color 0.1s, transform 0.08s;
+    }
+    .chip-btn:hover { background: var(--surface-hover); }
+    .chip-btn:active { transform: scale(0.96); }
+    .chip-btn.active {
+      background: var(--accent);
+      border-color: #60a5fa;
+      color: #ffffff;
+    }
+    .chip-btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
+
+    .mini-input {
+      background: #121418;
+      border: 1.5px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 8px;
+      outline: none;
+    }
+    .mini-input:focus { border-color: var(--accent); }
+
+    input[type="color"] {
+      -webkit-appearance: none; appearance: none;
+      border: 2px solid var(--border);
+      border-radius: 7px;
+      padding: 0;
+      width: 28px; height: 28px;
+      background: transparent;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+    input[type="color"]::-webkit-color-swatch { border: none; border-radius: 4px; }
+
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      background: #303440; height: 5px; border-radius: 999px; outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #ffffff; border: 2px solid var(--accent);
+      cursor: pointer;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden">
+
+  <!-- LIENZO A PANTALLA COMPLETA -->
+  <canvas id="mapCanvas"></canvas>
+
+  <!-- CONTROLES SUPERIORES MÍNIMOS (Izquierda: Estilo + Colores + Deshacer/Rehacer) -->
+  <div class="fixed top-3 left-3 z-20 flex items-center gap-2 max-w-[calc(100vw-80px)]">
+    <div class="dock-bar rounded-xl p-1.5 flex items-center gap-1.5">
+      <select id="mapStyleSelect" title="Estilo visual del mapa" class="mini-input cursor-pointer py-1.5 pr-6 font-semibold max-w-[140px] sm:max-w-none">
+        <option value="clasico_2000s">Clásico 2000s</option>
+        <option value="atlas_moderno">Atlas Moderno</option>
+        <option value="satelite">Satélite</option>
+        <option value="nocturno_urbano">Nocturno Urbano</option>
+        <option value="neon_80s">Neón 80s</option>
+        <option value="gps">GPS / Navegación</option>
+        <option value="blueprint">Plano Arquitectónico</option>
+        <option value="cyberpunk">Noir / Cyberpunk</option>
+        <option value="vintage">Vintage / Pergamino</option>
+      </select>
+
+      <button id="btnPalette" title="Personalizar colores del estilo" class="chip-btn px-2 py-1.5">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
+      </button>
+
+      <div class="w-px h-6 bg-[#363b47]"></div>
+
+      <button id="btnUndo" title="Deshacer (Ctrl+Z)" class="chip-btn px-2 py-1.5" disabled>
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
+      </button>
+      <button id="btnRedo" title="Rehacer (Ctrl+Y)" class="chip-btn px-2 py-1.5" disabled>
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 10h-10a8 8 0 00-8 8v2M21 10l-6 6m6-6l-6-6"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- CONTROLES SUPERIORES DERECHOS (Zoom rápido + Menú de proyecto) -->
+  <div class="fixed top-3 right-3 z-20 flex items-center gap-1.5">
+    <div class="hidden sm:flex dock-bar rounded-xl p-1.5 items-center gap-1">
+      <button id="btnZoomOut" title="Alejar" class="chip-btn px-2 py-1">−</button>
+      <span id="hudZoom" class="text-[11px] font-mono text-zinc-300 px-1.5 min-w-[44px] text-center">45%</span>
+      <button id="btnZoomIn" title="Acercar" class="chip-btn px-2 py-1">+</button>
+      <button id="btnCenterView" title="Centrar mapa" class="chip-btn px-2 py-1">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
+      </button>
+    </div>
+
+    <div class="dock-bar rounded-xl p-1.5 flex items-center gap-1">
+      <button id="btnExportPNG" title="Exportar PNG" class="chip-btn px-2.5 py-1.5 bg-blue-600 border-blue-400 hover:bg-blue-500 text-white">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+        <span class="hidden md:inline">PNG</span>
+      </button>
+      <button id="btnMenu" title="Proyecto y capas" class="chip-btn px-2 py-1.5">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- BARRA FLOTANTE DE CONFIRMACIÓN DE TRAZO (Solo visible mientras se traza punto a punto) -->
+  <div id="drawingBar" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-30 dock-bar rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+    <span id="drawingStatusText" class="text-xs font-semibold text-zinc-200 px-1.5">Trazando</span>
+    <button id="btnUndoPoint" class="chip-btn py-1 px-2 text-xs">Atrás</button>
+    <button id="btnFinishDrawing" class="chip-btn py-1 px-2.5 text-xs bg-emerald-600 border-emerald-400 hover:bg-emerald-500 text-white">Listo</button>
+    <button id="btnCancelDrawing" class="chip-btn py-1 px-2 text-xs text-rose-300">✕</button>
+  </div>
+
+  <!-- DOCK INFERIOR: SUB-BARRA CONTEXTUAL DE HERRAMIENTA + DOCK PRINCIPAL -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[96vw]">
+    <!-- Sub-barra flotante mínima para la herramienta activa -->
+    <div id="toolSubBar" class="hidden dock-bar rounded-xl px-2 py-1.5 flex items-center gap-1.5 max-w-[94vw] overflow-x-auto no-scrollbar"></div>
+
+    <!-- Barra principal de herramientas (solo iconos limpios) -->
+    <div id="mainToolDock" class="dock-bar rounded-2xl p-1.5 flex items-center gap-1">
+      <button data-tool="select" title="Seleccionar y Mover (V)" class="tool-btn active">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5"/></svg>
+      </button>
+      <button data-tool="terrain" title="Terreno y Pintura (T)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M3 21h18"/></svg>
+      </button>
+      <button data-tool="road" title="Vías y Pistas (R)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-2-16m8 16l2-16M12 4v3m0 4v3m0 4v2"/></svg>
+      </button>
+      <button data-tool="building" title="Edificios y Bloques (B)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+      </button>
+      <button data-tool="zone" title="Zonas e Islas (Z)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V6z"/></svg>
+      </button>
+      <button data-tool="blip" title="Marcadores (M)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </button>
+      <div class="w-px h-7 bg-[#363b47] mx-0.5"></div>
+      <button data-tool="eraser" title="Borrador (E)" class="tool-btn">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- MENÚ CONTEXTUAL PEQUEÑO JUNTO AL ELEMENTO SELECCIONADO -->
+  <div id="contextMenu" class="hidden fixed z-30 dock-bar rounded-xl p-2 flex flex-col gap-2 min-w-[195px] max-w-[260px]"></div>
+
+  <!-- POPOVER: AJUSTES RÁPIDOS DE HERRAMIENTA (Solo si el usuario pulsa el engranaje en la sub-barra) -->
+  <div id="toolExtraPopover" class="hidden fixed bottom-32 left-1/2 -translate-x-1/2 z-30 dock-bar rounded-xl p-3 w-64 flex flex-col gap-2.5 text-xs"></div>
+
+  <!-- POPOVER: PALETA GLOBAL DE COLORES -->
+  <div id="palettePopover" class="hidden fixed top-16 left-3 z-30 dock-bar rounded-xl p-3 w-60 text-xs">
+    <div class="flex items-center justify-between pb-2 mb-2 border-b border-[#363b47]">
+      <span class="font-semibold text-zinc-100">Colores del Estilo</span>
+      <button id="btnResetPalette" class="text-blue-400 hover:underline font-medium">Restaurar</button>
+    </div>
+    <div id="paletteList" class="space-y-1.5 max-h-64 overflow-y-auto pr-1"></div>
+  </div>
+
+  <!-- POPOVER: PROYECTO Y CAPAS -->
+  <div id="menuPopover" class="hidden fixed top-16 right-3 z-30 dock-bar rounded-xl p-3 w-64 text-xs flex flex-col gap-2">
+    <input id="projectNameInput" type="text" value="Bahía Central" placeholder="Nombre del mapa" class="mini-input w-full font-semibold" />
+
+    <div class="border-t border-[#363b47] pt-2">
+      <div class="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">Capas visibles</div>
+      <div id="layersList" class="grid grid-cols-2 gap-1.5"></div>
+    </div>
+
+    <div class="border-t border-[#363b47] pt-2 flex flex-col gap-1">
+      <button id="btnSaveJSON" class="chip-btn justify-start w-full">Guardar proyecto (.json)</button>
+      <label class="chip-btn justify-start w-full cursor-pointer">
+        Cargar proyecto (.json)
+        <input id="inputLoadJSON" type="file" accept=".json" class="hidden" />
+      </label>
+      <button id="btnGenIsland" class="chip-btn justify-start w-full">Generar archipiélago</button>
+      <button id="btnLoadDemo" class="chip-btn justify-start w-full">Cargar mapa de ejemplo</button>
+      <button id="btnNewEmpty" class="chip-btn justify-start w-full text-rose-300 border-rose-900/60">Nuevo mapa vacío</button>
+    </div>
+  </div>
+
+  <!-- NOTIFICACIÓN BREVE -->
+  <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-40 dock-bar rounded-lg px-3 py-1.5 text-xs font-semibold text-zinc-100 pointer-events-none"></div>
+
+  <script>
+    /***************************************************************************
+     * EDITOR DE MAPAS — INTERFAZ DIRECTA + MOTOR DE VÍAS Y ESTILOS PROPIOS
+     ***************************************************************************/
+
+    // =========================================================================
+    // 1. CONSTANTES DEL MUNDO, ESTILOS CARTOGRÁFICOS Y MARCADORES
+    // =========================================================================
+    const CELL_SIZE = 12;
+    const GRID_W = 240;
+    const GRID_H = 180;
+    const WORLD_W = GRID_W * CELL_SIZE; // 2880
+    const WORLD_H = GRID_H * CELL_SIZE; // 2160
+
+    const TERRAIN = {
+      WATER: 0,
+      LAND: 1,
+      SAND: 2,
+      MOUNTAIN: 3,
+      PARK: 4,
+      URBAN: 5
+    };
+
+    const ROAD_PRIORITY = {
+      dirt: 1, alley: 2, rail: 3, taxiway: 4, street: 5, ramp: 6, avenue: 7, highway: 8, runway: 9
+    };
+
+    const ROAD_LABELS = {
+      highway: 'Autopista',
+      ramp: 'Rampa',
+      avenue: 'Avenida',
+      street: 'Calle',
+      alley: 'Pasaje',
+      dirt: 'Tierra',
+      rail: 'Tren',
+      runway: 'Pista',
+      taxiway: 'Rodaje'
+    };
+
+    const BLIP_TYPES = {
+      poi:      { label: 'Punto de interés', icon: '★', bg: '#3b82f6', fg: '#ffffff' },
+      police:   { label: 'Policía',          icon: 'P', bg: '#2563eb', fg: '#ffffff' },
+      hospital: { label: 'Hospital',         icon: '+', bg: '#ef4444', fg: '#ffffff' },
+      airport:  { label: 'Aeropuerto',       icon: '✈', bg: '#0ea5e9', fg: '#ffffff' },
+      port:     { label: 'Puerto',           icon: '⚓', bg: '#0284c7', fg: '#ffffff' },
+      shop:     { label: 'Comercio',         icon: '$', bg: '#10b981', fg: '#ffffff' },
+      garage:   { label: 'Taller',           icon: '⚙', bg: '#f59e0b', fg: '#111827' },
+      home:     { label: 'Refugio',          icon: '⌂', bg: '#22c55e', fg: '#ffffff' },
+      danger:   { label: 'Alerta',           icon: '!', bg: '#dc2626', fg: '#ffffff' }
+    };
+
+    // Cada estilo define colores y reglas estructurales de renderizado
+    const MAP_STYLES = {
+      clasico_2000s: {
+        name: 'Clásico 2000s',
+        water: '#3b6a84', waterDeep: '#315970', coastGlow: '#4d829e', coastStroke: '#254457',
+        land: '#8a9978', sand: '#cfc29f', mountain: '#727a66', park: '#668259', urban: '#949790',
+        building: '#6b6f6a', buildingStroke: '#575b56',
+        rules: {
+          roadStrokeWidth: 0,
+          drawCenterLines: false,
+          drawHighwayMedian: true,
+          runwayStyle: 'gta_flat',
+          buildingStyle: 'merged_blocks',
+          coastStyle: 'clean',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#cfd3d8', stroke: '#4d5259', center: '#7c828a', width: 16 },
+          ramp:    { fill: '#c0c4ca', stroke: '#4d5259', center: null,      width: 9 },
+          avenue:  { fill: '#b3b8bf', stroke: '#5c6169', center: null,      width: 11 },
+          street:  { fill: '#a2a7ae', stroke: '#686d75', center: null,      width: 6.5 },
+          alley:   { fill: '#9499a0', stroke: '#737880', center: null,      width: 4 },
+          dirt:    { fill: '#9e8d72', stroke: '#7a6b54', center: null,      width: 5, dashed: false },
+          rail:    { fill: '#55585e', stroke: '#2c2e33', center: '#aeb3ba', width: 4.5, rail: true },
+          runway:  { fill: '#5e6269', stroke: '#484c52', center: null,      width: 30, runway: true },
+          taxiway: { fill: '#777b82', stroke: '#5e6269', center: null,      width: 12, taxiway: true }
+        },
+        font: '700 22px "Oswald", sans-serif', textColor: '#f8fafc', textStroke: '#1a2026',
+        gridColor: 'rgba(0,0,0,0.07)'
+      },
+      atlas_moderno: {
+        name: 'Atlas Moderno',
+        water: '#4f7b92', waterDeep: '#446c82', coastGlow: '#6d9cb3', coastStroke: '#243843',
+        land: '#dcd8cd', sand: '#e8e0c7', mountain: '#bdb6a6', park: '#a1bc9b', urban: '#cdc9be',
+        building: '#b3afa4', buildingStroke: '#8f8b80',
+        rules: {
+          roadStrokeWidth: 2.2,
+          drawCenterLines: false,
+          drawHighwayMedian: true,
+          runwayStyle: 'gta_flat',
+          buildingStyle: 'outlined',
+          coastStyle: 'double_contour',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#f09436', stroke: '#232323', center: '#ffd79a', width: 15 },
+          ramp:    { fill: '#f2aa5c', stroke: '#2b2b2b', center: null,      width: 8.5 },
+          avenue:  { fill: '#ffffff', stroke: '#333333', center: null,      width: 10.5 },
+          street:  { fill: '#f4f4f4', stroke: '#525252', center: null,      width: 6.5 },
+          alley:   { fill: '#e6e6e6', stroke: '#737373', center: null,      width: 4 },
+          dirt:    { fill: '#b89f7d', stroke: '#7a664b', center: null,      width: 5, dashed: true },
+          rail:    { fill: '#4a4a4a', stroke: '#1c1c1c', center: '#d4d4d4', width: 4.5, rail: true },
+          runway:  { fill: '#636870', stroke: '#3d4147', center: null,      width: 28, runway: true },
+          taxiway: { fill: '#828790', stroke: '#545861', center: null,      width: 11, taxiway: true }
+        },
+        font: '700 22px "Oswald", sans-serif', textColor: '#ffffff', textStroke: '#14181f',
+        gridColor: 'rgba(15,23,42,0.08)'
+      },
+      satelite: {
+        name: 'Satélite',
+        water: '#1b496b', waterDeep: '#12334d', coastGlow: '#397c9e', coastStroke: '#123147',
+        land: '#697a52', sand: '#cfbe8e', mountain: '#665746', park: '#456639', urban: '#7a7d74',
+        building: '#94938b', buildingStroke: '#4c4c47',
+        rules: {
+          roadStrokeWidth: 1.8,
+          drawCenterLines: true,
+          drawHighwayMedian: true,
+          runwayStyle: 'technical',
+          buildingStyle: 'shadowed',
+          coastStyle: 'satellite_foam',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#d98829', stroke: '#1f2937', center: '#fef08a', width: 14 },
+          ramp:    { fill: '#e59f45', stroke: '#1f2937', center: null,      width: 8 },
+          avenue:  { fill: '#d1d5db', stroke: '#262d38', center: '#9ca3af', width: 9.5 },
+          street:  { fill: '#bfc5ce', stroke: '#374151', center: null,      width: 5.5 },
+          alley:   { fill: '#aeb5bf', stroke: '#4b5563', center: null,      width: 3.8 },
+          dirt:    { fill: '#a6875c', stroke: '#5c482e', center: null,      width: 5, dashed: true },
+          rail:    { fill: '#3f3f46', stroke: '#09090b', center: '#a1a1aa', width: 4.5, rail: true },
+          runway:  { fill: '#474c54', stroke: '#1c2026', center: '#ffffff', width: 26, runway: true },
+          taxiway: { fill: '#656b73', stroke: '#2d3136', center: '#facc15', width: 11, taxiway: true }
+        },
+        font: '700 22px "Oswald", sans-serif', textColor: '#fefce8', textStroke: '#0f172a',
+        gridColor: 'rgba(255,255,255,0.08)'
+      },
+      nocturno_urbano: {
+        name: 'Nocturno Urbano',
+        water: '#151c24', waterDeep: '#0f141a', coastGlow: '#222d38', coastStroke: '#090c10',
+        land: '#2c323b', sand: '#3f454d', mountain: '#22272e', park: '#22332a', urban: '#353c46',
+        building: '#424a54', buildingStroke: '#20252c',
+        rules: {
+          roadStrokeWidth: 0,
+          drawCenterLines: false,
+          drawHighwayMedian: true,
+          runwayStyle: 'gta_flat',
+          buildingStyle: 'merged_blocks',
+          coastStyle: 'clean',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#d8e0ea', stroke: '#0b1017', center: '#64748b', width: 14 },
+          ramp:    { fill: '#b8c4d4', stroke: '#0f172a', center: null,      width: 8 },
+          avenue:  { fill: '#8e9eb3', stroke: '#161f2c', center: null,      width: 9.5 },
+          street:  { fill: '#607085', stroke: '#1b2433', center: null,      width: 5.5 },
+          alley:   { fill: '#4e5c70', stroke: '#1e293b', center: null,      width: 3.6 },
+          dirt:    { fill: '#57534e', stroke: '#292524', center: null,      width: 4.5, dashed: false },
+          rail:    { fill: '#475569', stroke: '#020617', center: '#cbd5e1', width: 4.5, rail: true },
+          runway:  { fill: '#1f242b', stroke: '#10141a', center: null,      width: 28, runway: true },
+          taxiway: { fill: '#333a44', stroke: '#161b22', center: null,      width: 11, taxiway: true }
+        },
+        font: '700 21px "Oswald", sans-serif', textColor: '#f8fafc', textStroke: '#090d12',
+        gridColor: 'rgba(148,163,184,0.09)'
+      },
+      neon_80s: {
+        name: 'Neón 80s',
+        water: '#15223b', waterDeep: '#0d1629', coastGlow: '#2dd4bf', coastStroke: '#f472b6',
+        land: '#2c1e3b', sand: '#e6a8c3', mountain: '#452457', park: '#1c4a47', urban: '#38244d',
+        building: '#4b3163', buildingStroke: '#7e4ea3',
+        rules: {
+          roadStrokeWidth: 0,
+          drawCenterLines: false,
+          drawHighwayMedian: false,
+          runwayStyle: 'gta_flat',
+          buildingStyle: 'merged_blocks',
+          coastStyle: 'glow',
+          glow: true,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#f43f8e', stroke: '#190b24', center: '#fbcfe8', width: 14 },
+          ramp:    { fill: '#fb7185', stroke: '#190b24', center: null,      width: 8 },
+          avenue:  { fill: '#22d3ee', stroke: '#12182b', center: null,      width: 9.5 },
+          street:  { fill: '#67e8f9', stroke: '#1e1b4b', center: null,      width: 5.5 },
+          alley:   { fill: '#a5f3fc', stroke: '#1e1b4b', center: null,      width: 3.6 },
+          dirt:    { fill: '#c084fc', stroke: '#3b0764', center: null,      width: 4.5, dashed: false },
+          rail:    { fill: '#e879f9', stroke: '#1e1b4b', center: '#ffffff', width: 4.5, rail: true },
+          runway:  { fill: '#231736', stroke: '#f472b6', center: null,      width: 28, runway: true },
+          taxiway: { fill: '#382457', stroke: '#c084fc', center: null,      width: 11, taxiway: true }
+        },
+        font: '700 22px "Oswald", sans-serif', textColor: '#fbcfe8', textStroke: '#1e0b2e',
+        gridColor: 'rgba(244,114,182,0.12)'
+      },
+      gps: {
+        name: 'GPS / Navegación',
+        water: '#aad3df', waterDeep: '#9cc7d4', coastGlow: '#c3e2eb', coastStroke: '#8ab8c7',
+        land: '#f2f3f5', sand: '#faf1d7', mountain: '#e0e2e5', park: '#c8e6c9', urban: '#e8eaed',
+        building: '#dfe2e7', buildingStroke: '#cfd4dc',
+        rules: {
+          roadStrokeWidth: 1.5,
+          drawCenterLines: false,
+          drawHighwayMedian: false,
+          runwayStyle: 'minimal',
+          buildingStyle: 'flat_soft',
+          coastStyle: 'clean',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#fbbc04', stroke: '#e37400', center: '#fff3cd', width: 14 },
+          ramp:    { fill: '#fcd34d', stroke: '#d97706', center: null,      width: 8 },
+          avenue:  { fill: '#ffffff', stroke: '#cbd5e1', center: null,      width: 10 },
+          street:  { fill: '#ffffff', stroke: '#d8dee6', center: null,      width: 6 },
+          alley:   { fill: '#f8fafc', stroke: '#e2e8f0', center: null,      width: 3.8 },
+          dirt:    { fill: '#e6dcc8', stroke: '#c7b899', center: null,      width: 4.5, dashed: true },
+          rail:    { fill: '#94a3b8', stroke: '#64748b', center: '#ffffff', width: 4, rail: true },
+          runway:  { fill: '#d1d5db', stroke: '#9ca3af', center: null,      width: 26, runway: true },
+          taxiway: { fill: '#e5e7eb', stroke: '#cbd5e1', center: null,      width: 10, taxiway: true }
+        },
+        font: '700 18px "Inter", sans-serif', textColor: '#334155', textStroke: '#ffffff',
+        gridColor: 'rgba(100,116,139,0.1)'
+      },
+      blueprint: {
+        name: 'Plano Arquitectónico',
+        water: '#0c2d57', waterDeep: '#092242', coastGlow: '#1b4f8c', coastStroke: '#60a5fa',
+        land: '#14427a', sand: '#1a4f8f', mountain: '#103563', park: '#174b87', urban: '#184d8f',
+        building: '#1e5aa3', buildingStroke: '#93c5fd',
+        rules: {
+          roadStrokeWidth: 1.6,
+          drawCenterLines: true,
+          drawHighwayMedian: true,
+          runwayStyle: 'technical',
+          buildingStyle: 'outlined',
+          coastStyle: 'double_contour',
+          glow: false,
+          defaultGrid: true
+        },
+        roads: {
+          highway: { fill: '#ffffff', stroke: '#1e3a8a', center: '#38bdf8', width: 13 },
+          ramp:    { fill: '#e0f2fe', stroke: '#1e3a8a', center: null,      width: 7.5 },
+          avenue:  { fill: '#dbeafe', stroke: '#1e3a8a', center: '#60a5fa', width: 9 },
+          street:  { fill: '#93c5fd', stroke: '#1e3a8a', center: null,      width: 5.5 },
+          alley:   { fill: '#60a5fa', stroke: '#1e3a8a', center: null,      width: 3.5 },
+          dirt:    { fill: '#60a5fa', stroke: '#1e3a8a', center: null,      width: 4, dashed: true },
+          rail:    { fill: '#bfdbfe', stroke: '#172554', center: '#ffffff', width: 4, rail: true },
+          runway:  { fill: '#1e3a8a', stroke: '#93c5fd', center: '#ffffff', width: 24, runway: true },
+          taxiway: { fill: '#1d4ed8', stroke: '#93c5fd', center: '#bae6fd', width: 10, taxiway: true }
+        },
+        font: '700 18px "JetBrains Mono", monospace', textColor: '#e0f2fe', textStroke: '#092242',
+        gridColor: 'rgba(147,197,253,0.14)'
+      },
+      cyberpunk: {
+        name: 'Noir / Cyberpunk',
+        water: '#050814', waterDeep: '#02040a', coastGlow: '#0ea5e9', coastStroke: '#38bdf8',
+        land: '#0c0f17', sand: '#161b29', mountain: '#131624', park: '#091f1c', urban: '#121826',
+        building: '#101624', buildingStroke: '#0ea5e9',
+        rules: {
+          roadStrokeWidth: 0,
+          drawCenterLines: false,
+          drawHighwayMedian: true,
+          runwayStyle: 'gta_flat',
+          buildingStyle: 'neon_wire',
+          coastStyle: 'glow',
+          glow: true,
+          defaultGrid: true
+        },
+        roads: {
+          highway: { fill: '#ff007f', stroke: '#2b0016', center: '#ffb3d9', width: 13 },
+          ramp:    { fill: '#ec4899', stroke: '#2b0016', center: null,      width: 7.5 },
+          avenue:  { fill: '#00f0ff', stroke: '#00272b', center: null,      width: 9 },
+          street:  { fill: '#38bdf8', stroke: '#082f49', center: null,      width: 5.2 },
+          alley:   { fill: '#0284c7', stroke: '#082f49', center: null,      width: 3.4 },
+          dirt:    { fill: '#a855f7', stroke: '#2e1065', center: null,      width: 4, dashed: false },
+          rail:    { fill: '#facc15', stroke: '#422006', center: '#000000', width: 4, rail: true },
+          runway:  { fill: '#141c2e', stroke: '#00f0ff', center: null,      width: 26, runway: true },
+          taxiway: { fill: '#1e293b', stroke: '#38bdf8', center: null,      width: 10, taxiway: true }
+        },
+        font: '700 20px "JetBrains Mono", monospace', textColor: '#00f0ff', textStroke: '#000000',
+        gridColor: 'rgba(56,189,248,0.09)'
+      },
+      vintage: {
+        name: 'Vintage / Pergamino',
+        water: '#a9b8b8', waterDeep: '#95a6a6', coastGlow: '#c7d1cc', coastStroke: '#524536',
+        land: '#e8dcc4', sand: '#f0e6d2', mountain: '#cbbba0', park: '#c4ccb0', urban: '#dfd1b6',
+        building: '#c9b79c', buildingStroke: '#7d6c55',
+        rules: {
+          roadStrokeWidth: 1.5,
+          drawCenterLines: false,
+          drawHighwayMedian: true,
+          runwayStyle: 'minimal',
+          buildingStyle: 'outlined',
+          coastStyle: 'double_contour',
+          glow: false,
+          defaultGrid: false
+        },
+        roads: {
+          highway: { fill: '#8c3b2b', stroke: '#3b1c15', center: '#e8dcc4', width: 13 },
+          ramp:    { fill: '#a35241', stroke: '#3b1c15', center: null,      width: 7.5 },
+          avenue:  { fill: '#6b533b', stroke: '#332517', center: null,      width: 9 },
+          street:  { fill: '#8a735a', stroke: '#4a3b2c', center: null,      width: 5.5 },
+          alley:   { fill: '#a38d74', stroke: '#5c4b39', center: null,      width: 3.6 },
+          dirt:    { fill: '#9e886c', stroke: '#5e4e3a', center: null,      width: 4.5, dashed: true },
+          rail:    { fill: '#3d3124', stroke: '#1f1811', center: '#e8dcc4', width: 4.5, rail: true },
+          runway:  { fill: '#756654', stroke: '#362c22', center: null,      width: 24, runway: true },
+          taxiway: { fill: '#998873', stroke: '#4d4134', center: null,      width: 10, taxiway: true }
+        },
+        font: 'italic 700 22px "Playfair Display", serif', textColor: '#362718', textStroke: '#f2e8d5',
+        gridColor: 'rgba(82,69,54,0.1)'
+      }
+    };
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL DE LA APLICACIÓN
+    // =========================================================================
+    const state = {
+      projectName: 'Bahía Central',
+      style: 'clasico_2000s',
+      styleOverrides: {},
+      tool: 'select',
+      camera: { x: WORLD_W / 2, y: WORLD_H / 2, zoom: 0.45 },
+      terrain: new Uint8Array(GRID_W * GRID_H),
+      terrainPaint: new Array(GRID_W * GRID_H).fill(null),
+      roads: [],
+      buildings: [],
+      zones: [],
+      blips: [],
+      layers: {
+        terrain: true,
+        grid: false,
+        zones: true,
+        buildings: true,
+        roads: true,
+        labels: true,
+        blips: true,
+        terrainSmoothing: true,
+        cleanCoast: false
+      },
+      terrainBrush: {
+        action: 'sculpt',
+        sculptType: TERRAIN.LAND,
+        paintType: TERRAIN.SAND,
+        customColor: '#d97706',
+        size: 6,
+        coastShaper: true,
+        roughness: 45,
+        frequency: 40
+      },
+      roadConfig: {
+        mode: 'assisted',
+        type: 'avenue',
+        elevation: 0,
+        widthScale: 1.0,
+        roundaboutRadius: 42,
+        snap: true,
+        angleLock: 0,
+        autoClearBuildings: true,
+        useCustomColor: false,
+        customColor: '#f59e0b'
+      },
+      buildingConfig: {
+        mode: 'rect',
+        alignToRoad: true,
+        angleDeg: 0,
+        size: 28,
+        useCustomColor: false,
+        customColor: '#7c828d'
+      },
+      zoneConfig: {
+        mode: 'island',
+        multiIsland: true,
+        name: 'Nueva Zona',
+        color: '#3b82f6',
+        opacity: 0.18,
+        borderStyle: 'dashed',
+        zoneType: 'city'
+      },
+      blipConfig: {
+        type: 'poi',
+        label: '',
+        useCustomColor: false,
+        customColor: '#3b82f6'
+      },
+      hoverWorld: { x: WORLD_W / 2, y: WORLD_H / 2 },
+      snapPreview: null,
+      selectedElement: null,
+      selectedIslands: [],
+      drawingRoad: null,
+      freehandRoad: null,
+      drawingBuildingPoly: null,
+      drawingZone: null,
+      draggingRect: null,
+      draggingNode: null,
+      history: [],
+      historyIndex: -1
+    };
+
+    function getActiveStyle() {
+      const base = MAP_STYLES[state.style] || MAP_STYLES.clasico_2000s;
+      const ov = state.styleOverrides || {};
+      const roads = {};
+      for (const k of Object.keys(base.roads)) roads[k] = { ...base.roads[k] };
+      if (ov.roadHighway) roads.highway.fill = ov.roadHighway;
+      if (ov.roadAvenue)  roads.avenue.fill  = ov.roadAvenue;
+      if (ov.roadStreet)  roads.street.fill  = ov.roadStreet;
+      return {
+        ...base,
+        water:          ov.water          || base.water,
+        waterDeep:      ov.water ? shadeHex(ov.water, -14) : base.waterDeep,
+        coastGlow:      ov.water ? shadeHex(ov.water, 18)  : base.coastGlow,
+        coastStroke:    ov.coastStroke    || base.coastStroke,
+        land:           ov.land           || base.land,
+        sand:           ov.sand           || base.sand,
+        park:           ov.park           || base.park,
+        mountain:       ov.mountain       || base.mountain,
+        urban:          ov.urban          || base.urban,
+        building:       ov.building       || base.building,
+        buildingStroke: ov.buildingStroke || base.buildingStroke,
+        roads
+      };
+    }
+
+    function shadeHex(hex, percent) {
+      const num = parseInt(hex.replace('#', ''), 16);
+      const r = Math.min(255, Math.max(0, (num >> 16) + Math.round(2.55 * percent)));
+      const g = Math.min(255, Math.max(0, ((num >> 8) & 0x00ff) + Math.round(2.55 * percent)));
+      const b = Math.min(255, Math.max(0, (num & 0x0000ff) + Math.round(2.55 * percent)));
+      return '#' + (0x1000000 + (r << 16) + (g << 8) + b).toString(16).slice(1);
+    }
+
+    // =========================================================================
+    // 3. CANVAS Y OFFSCREENS DE TERRENO, ZONAS Y VÍAS
+    // =========================================================================
+    const canvas = document.getElementById('mapCanvas');
+    const ctx = canvas.getContext('2d');
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const terrainCanvas = document.createElement('canvas');
+    terrainCanvas.width = GRID_W * 2;
+    terrainCanvas.height = GRID_H * 2;
+    const terrainCtx = terrainCanvas.getContext('2d');
+    const terrainImgData = terrainCtx.createImageData(terrainCanvas.width, terrainCanvas.height);
+    const terrainPixels32 = new Uint32Array(terrainImgData.data.buffer);
+    let terrainDirty = true;
+    let coastPath = null;
+
+    const zonesCanvas = document.createElement('canvas');
+    zonesCanvas.width = WORLD_W;
+    zonesCanvas.height = WORLD_H;
+    const zonesCtx = zonesCanvas.getContext('2d');
+    let zonesDirty = true;
+
+    let roadsDirty = true;
+    const roadsCache = {
+      tunnel:   { items: [], junctions: [] },
+      surface:  { items: [], junctions: [] },
+      elevated: { items: [], junctions: [] }
+    };
+
+    function resizeCanvas() {
+      viewW = window.innerWidth;
+      viewH = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+      canvas.style.width = viewW + 'px';
+      canvas.style.height = viewH + 'px';
+      requestRender();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // =========================================================================
+    // 4. UTILIDADES GEOMÉTRICAS, COLORES Y NOTIFICACIONES
+    // =========================================================================
+    let _uidSeq = 1;
+    function uid() { return 'el_' + (_uidSeq++) + '_' + Math.random().toString(36).slice(2, 7); }
+
+    function screenToWorld(sx, sy) {
+      return {
+        x: state.camera.x + (sx - viewW / 2) / state.camera.zoom,
+        y: state.camera.y + (sy - viewH / 2) / state.camera.zoom
+      };
+    }
+
+    function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+    function projectPointToSegment(p, a, b) {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-6) return { x: a.x, y: a.y, d: Math.hypot(p.x - a.x, p.y - a.y), t: 0, tx: 1, ty: 0 };
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+      const x = a.x + t * dx, y = a.y + t * dy;
+      const len = Math.sqrt(lenSq);
+      return { x, y, d: Math.hypot(p.x - x, p.y - y), t, tx: dx / len, ty: dy / len };
+    }
+
+    function pointToSegmentDist(p, a, b) {
+      return projectPointToSegment(p, a, b).d;
+    }
+
+    function segmentIntersection(p1, p2, p3, p4) {
+      const d = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
+      if (Math.abs(d) < 1e-6) return null;
+      const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / d;
+      const u = -((p1.x - p2.x) * (p1.y - p3.y) - (p1.y - p2.y) * (p1.x - p3.x)) / d;
+      if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+        return { x: p1.x + t * (p2.x - p1.x), y: p1.y + t * (p2.y - p1.y) };
+      }
+      return null;
+    }
+
+    function pointInPolygon(pt, poly) {
+      if (!poly || poly.length < 3) return false;
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+        const intersect = ((yi > pt.y) !== (yj > pt.y)) &&
+          (pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function hexToRgb(hex) {
+      const h = (hex || '#000000').replace('#', '');
+      const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+      const n = parseInt(full, 16) || 0;
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+
+    function packAbgr(r, g, b) {
+      return ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+    }
+
+    function hexToRgba(hex, alpha = 1) {
+      const [r, g, b] = hexToRgb(hex);
+      return `rgba(${r},${g},${b},${alpha})`;
+    }
+
+    function simplifyRDP(points, eps) {
+      if (points.length <= 2) return points;
+      let maxD = 0, idx = 0;
+      const first = points[0], last = points[points.length - 1];
+      for (let i = 1; i < points.length - 1; i++) {
+        const d = pointToSegmentDist(points[i], first, last);
+        if (d > maxD) { maxD = d; idx = i; }
+      }
+      if (maxD > eps) {
+        const left = simplifyRDP(points.slice(0, idx + 1), eps);
+        const right = simplifyRDP(points.slice(idx), eps);
+        return left.slice(0, -1).concat(right);
+      }
+      return [first, last];
+    }
+
+    function smoothChaikin(points, iterations = 2) {
+      let pts = points;
+      for (let it = 0; it < iterations; it++) {
+        if (pts.length < 3) break;
+        const next = [pts[0]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1];
+          next.push({ x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y });
+          next.push({ x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y });
+        }
+        next.push(pts[pts.length - 1]);
+        pts = next;
+      }
+      return pts;
+    }
+
+    function findNearestRoadAngle(pt) {
+      let bestD = 140, bestAngle = null;
+      for (const r of state.roads) {
+        const sampled = getRoadSampledPoints(r);
+        for (let i = 0; i < sampled.length - 1; i++) {
+          const a = sampled[i], b = sampled[i + 1];
+          const d = pointToSegmentDist(pt, a, b);
+          if (d < bestD) {
+            bestD = d;
+            bestAngle = Math.atan2(b.y - a.y, b.x - a.x);
+          }
+        }
+      }
+      return bestAngle;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 1800);
+    }
+
+    // =========================================================================
+    // 5. HISTORIAL (DESHACER / REHACER)
+    // =========================================================================
+    const MAX_HISTORY = 40;
+
+    function pushHistory() {
+      const snap = {
+        terrain: new Uint8Array(state.terrain),
+        terrainPaint: state.terrainPaint.slice(),
+        roads: JSON.parse(JSON.stringify(state.roads)),
+        buildings: JSON.parse(JSON.stringify(state.buildings)),
+        zones: JSON.parse(JSON.stringify(state.zones)),
+        blips: JSON.parse(JSON.stringify(state.blips))
+      };
+      if (state.historyIndex < state.history.length - 1) {
+        state.history = state.history.slice(0, state.historyIndex + 1);
+      }
+      state.history.push(snap);
+      if (state.history.length > MAX_HISTORY) state.history.shift();
+      state.historyIndex = state.history.length - 1;
+      updateUndoRedoUI();
+    }
+
+    function restoreHistory(idx) {
+      const snap = state.history[idx];
+      if (!snap) return;
+      state.terrain = new Uint8Array(snap.terrain);
+      state.terrainPaint = snap.terrainPaint.slice();
+      state.roads = JSON.parse(JSON.stringify(snap.roads));
+      state.buildings = JSON.parse(JSON.stringify(snap.buildings));
+      state.zones = JSON.parse(JSON.stringify(snap.zones));
+      state.blips = JSON.parse(JSON.stringify(snap.blips));
+      state.selectedElement = null;
+      hideContextMenu();
+      terrainDirty = true;
+      zonesDirty = true;
+      roadsDirty = true;
+      updateUndoRedoUI();
+      requestRender();
+    }
+
+    function undo() {
+      if (state.historyIndex <= 0) return;
+      state.historyIndex--;
+      restoreHistory(state.historyIndex);
+    }
+
+    function redo() {
+      if (state.historyIndex >= state.history.length - 1) return;
+      state.historyIndex++;
+      restoreHistory(state.historyIndex);
+    }
+
+    function updateUndoRedoUI() {
+      const btnU = document.getElementById('btnUndo');
+      const btnR = document.getElementById('btnRedo');
+      if (btnU) btnU.disabled = state.historyIndex <= 0;
+      if (btnR) btnR.disabled = state.historyIndex >= state.history.length - 1;
+    }
+
+    // =========================================================================
+    // 6. RECONSTRUCCIÓN DEL TERRENO OFFSCREEN (IMAGEDATA + HALO CIRCULAR SUAVE)
+    // =========================================================================
+    const circleMaskCache = new Map();
+
+    // Genera y cachea una máscara circular suavizada en coordenadas de subpíxel (480x360)
+    function getCircleMask(radius) {
+      const key = radius.toFixed(2);
+      let mask = circleMaskCache.get(key);
+      if (mask) return mask;
+      const entries = [];
+      const pad = Math.ceil(radius + 0.5);
+      for (let oy = -pad; oy <= pad + 1; oy++) {
+        for (let ox = -pad; ox <= pad + 1; ox++) {
+          const d = Math.hypot((ox + 0.5) - 1.0, (oy + 0.5) - 1.0);
+          if (d < radius + 0.5) {
+            const alpha = d <= radius - 0.5 ? 255 : Math.round((radius + 0.5 - d) * 255);
+            if (alpha > 0) entries.push(ox, oy, alpha);
+          }
+        }
+      }
+      mask = new Int16Array(entries);
+      circleMaskCache.set(key, mask);
+      return mask;
+    }
+
+    function stampCircleAtCells(cells, radius, rgb, w, h) {
+      const mask = getCircleMask(radius);
+      const rSrc = rgb[0], gSrc = rgb[1], bSrc = rgb[2];
+      const packedSolid = packAbgr(rSrc, gSrc, bSrc);
+      const mLen = mask.length;
+
+      for (let i = 0; i < cells.length; i++) {
+        const idx = cells[i];
+        const bx = (idx % GRID_W) * 2;
+        const by = ((idx / GRID_W) | 0) * 2;
+        for (let m = 0; m < mLen; m += 3) {
+          const px = bx + mask[m];
+          const py = by + mask[m + 1];
+          if (px < 0 || px >= w || py < 0 || py >= h) continue;
+          const pIdx = py * w + px;
+          const a = mask[m + 2];
+          if (a === 255) {
+            terrainPixels32[pIdx] = packedSolid;
+          } else {
+            const dst = terrainPixels32[pIdx];
+            const inv = 255 - a;
+            const r = ((rSrc * a + (dst & 255) * inv) >> 8);
+            const g = ((gSrc * a + ((dst >> 8) & 255) * inv) >> 8);
+            const b = ((bSrc * a + ((dst >> 16) & 255) * inv) >> 8);
+            terrainPixels32[pIdx] = (255 << 24) | (b << 16) | (g << 8) | r;
+          }
+        }
+      }
+    }
+
+    function rebuildTerrainCanvas() {
+      const st = getActiveStyle();
+      const rules = st.rules;
+      const w = terrainCanvas.width;   // GRID_W * 2
+      const h = terrainCanvas.height;  // GRID_H * 2
+
+      const waterRgb       = hexToRgb(st.water);
+      const waterDeepRgb   = hexToRgb(st.waterDeep);
+      const coastGlowRgb   = hexToRgb(st.coastGlow);
+      const coastStrokeRgb = hexToRgb(st.coastStroke);
+      const landRgb        = hexToRgb(st.land);
+
+      const landCol        = packAbgr(...landRgb);
+      const sandCol        = packAbgr(...hexToRgb(st.sand));
+      const mountainCol    = packAbgr(...hexToRgb(st.mountain));
+      const parkCol        = packAbgr(...hexToRgb(st.park));
+      const urbanCol       = packAbgr(...hexToRgb(st.urban));
+
+      const biomePacked = new Uint32Array(6);
+      biomePacked[TERRAIN.LAND]     = landCol;
+      biomePacked[TERRAIN.SAND]     = sandCol;
+      biomePacked[TERRAIN.MOUNTAIN] = mountainCol;
+      biomePacked[TERRAIN.PARK]     = parkCol;
+      biomePacked[TERRAIN.URBAN]    = urbanCol;
+
+      const paintCache = new Map();
+      const useCleanCoast = !!state.layers.cleanCoast;
+      const glowRadius = rules.coastStyle === 'glow' ? 4.4 : (rules.coastStyle === 'satellite_foam' ? 3.8 : 2.8);
+      const strokeRadius = rules.coastStyle === 'double_contour' ? 2.15 : 1.8;
+
+      const cx = GRID_W * 0.5;
+      const cy = GRID_H * 0.5;
+      const rInner = GRID_W * 0.22;
+      const rOuter = GRID_W * 0.7;
+      const rSpan = rOuter - rInner;
+
+      // 1. Fondo de agua con gradiente radial + recolección de celdas costeras (tierra lindante con agua)
+      const coastCells = [];
+      for (let y = 0; y < GRID_H; y++) {
+        const row = y * GRID_W;
+        const py0 = (y * 2) * w;
+        const py1 = py0 + w;
+
+        for (let x = 0; x < GRID_W; x++) {
+          const idx = row + x;
+          const d = Math.hypot(x - cx, y - cy);
+          const f = d <= rInner ? 0 : (d >= rOuter ? 1 : (d - rInner) / rSpan);
+          const r = (waterRgb[0] + (waterDeepRgb[0] - waterRgb[0]) * f) | 0;
+          const g = (waterRgb[1] + (waterDeepRgb[1] - waterRgb[1]) * f) | 0;
+          const b = (waterRgb[2] + (waterDeepRgb[2] - waterRgb[2]) * f) | 0;
+          const wCol = packAbgr(r, g, b);
+
+          const px = x * 2;
+          terrainPixels32[py0 + px]     = wCol;
+          terrainPixels32[py0 + px + 1] = wCol;
+          terrainPixels32[py1 + px]     = wCol;
+          terrainPixels32[py1 + px + 1] = wCol;
+
+          if (state.terrain[idx] !== TERRAIN.WATER) {
+            const touchesWater =
+              y === 0 || y === GRID_H - 1 || x === 0 || x === GRID_W - 1 ||
+              state.terrain[idx - GRID_W] === TERRAIN.WATER ||
+              state.terrain[idx + GRID_W] === TERRAIN.WATER ||
+              state.terrain[idx - 1] === TERRAIN.WATER ||
+              state.terrain[idx + 1] === TERRAIN.WATER ||
+              state.terrain[idx - GRID_W - 1] === TERRAIN.WATER ||
+              state.terrain[idx - GRID_W + 1] === TERRAIN.WATER ||
+              state.terrain[idx + GRID_W - 1] === TERRAIN.WATER ||
+              state.terrain[idx + GRID_W + 1] === TERRAIN.WATER;
+            if (touchesWater) coastCells.push(idx);
+          }
+        }
+      }
+
+      // 2. Halo costero circular suave (mismo aspecto orgánico que arc(), pero solo sobre el perímetro)
+      stampCircleAtCells(coastCells, glowRadius, coastGlowRgb, w, h);
+
+      // 3. Borde de costa circular suave (salvo que esté activo el contorno vectorial 'Bordes limpios')
+      if (!useCleanCoast) {
+        stampCircleAtCells(coastCells, strokeRadius, coastStrokeRgb, w, h);
+      }
+
+      // 4. Silueta circular redondeada de tierra en el perímetro
+      stampCircleAtCells(coastCells, 1.55, landRgb, w, h);
+
+      // 5. Relleno interior de tierra, biomas y pintura libre en 2x2 subpíxeles
+      for (let y = 0; y < GRID_H; y++) {
+        const row = y * GRID_W;
+        const py0 = (y * 2) * w;
+        const py1 = py0 + w;
+
+        for (let x = 0; x < GRID_W; x++) {
+          const idx = row + x;
+          const t = state.terrain[idx];
+          if (t === TERRAIN.WATER) continue;
+
+          const customHex = state.terrainPaint[idx];
+          let baseCol;
+          if (customHex) {
+            baseCol = paintCache.get(customHex);
+            if (baseCol === undefined) {
+              baseCol = packAbgr(...hexToRgb(customHex));
+              paintCache.set(customHex, baseCol);
+            }
+          } else {
+            baseCol = biomePacked[t] || landCol;
+          }
+
+          const px = x * 2;
+          terrainPixels32[py0 + px]     = baseCol;
+          terrainPixels32[py0 + px + 1] = baseCol;
+          terrainPixels32[py1 + px]     = baseCol;
+          terrainPixels32[py1 + px + 1] = baseCol;
+        }
+      }
+
+      terrainCtx.putImageData(terrainImgData, 0, 0);
+      coastPath = useCleanCoast ? buildVectorCoastPath() : null;
+      terrainDirty = false;
+    }
+
+    // Genera el contorno vectorial de la costa (Marching Squares) sin bordes escalonados
+    function buildVectorCoastPath() {
+      const path = new Path2D();
+      const MS_EDGES = [
+        null,
+        [[3, 2]],
+        [[2, 1]],
+        [[3, 1]],
+        [[0, 1]],
+        [[3, 0], [2, 1]],
+        [[0, 2]],
+        [[3, 0]],
+        [[0, 3]],
+        [[0, 2]],
+        [[0, 1], [3, 2]],
+        [[0, 1]],
+        [[3, 1]],
+        [[2, 1]],
+        [[3, 2]],
+        null
+      ];
+
+      for (let y = 0; y < GRID_H - 1; y++) {
+        const row0 = y * GRID_W;
+        const row1 = row0 + GRID_W;
+        for (let x = 0; x < GRID_W - 1; x++) {
+          const tl = state.terrain[row0 + x] !== TERRAIN.WATER ? 8 : 0;
+          const tr = state.terrain[row0 + x + 1] !== TERRAIN.WATER ? 4 : 0;
+          const br = state.terrain[row1 + x + 1] !== TERRAIN.WATER ? 2 : 0;
+          const bl = state.terrain[row1 + x] !== TERRAIN.WATER ? 1 : 0;
+          const segs = MS_EDGES[tl | tr | br | bl];
+          if (!segs) continue;
+
+          const xMid = (x + 1) * CELL_SIZE;
+          const yMid = (y + 1) * CELL_SIZE;
+          const pts = [
+            [xMid, (y + 0.5) * CELL_SIZE],      // 0: top
+            [(x + 1.5) * CELL_SIZE, yMid],      // 1: right
+            [xMid, (y + 1.5) * CELL_SIZE],      // 2: bottom
+            [(x + 0.5) * CELL_SIZE, yMid]       // 3: left
+          ];
+
+          for (let i = 0; i < segs.length; i++) {
+            const a = pts[segs[i][0]];
+            const b = pts[segs[i][1]];
+            path.moveTo(a[0], a[1]);
+            path.lineTo(b[0], b[1]);
+          }
+        }
+      }
+      return path;
+    }
+
+    // Reconstrucción del caché offscreen de zonas (solo cuando zonesDirty === true)
+    function rebuildZonesCanvas() {
+      zonesCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+      for (const z of state.zones) {
+        drawZone(zonesCtx, z, false);
+      }
+      zonesDirty = false;
+    }
+
+    // =========================================================================
+    // 7. MOTOR DE VÍAS: CURVAS ASISTIDAS, LIBRES, TERMINACIONES RECTAS Y CRUCES
+    // =========================================================================
+
+    // Calcula una curva coherente en modo Asistido o simplificada en modo Libre
+    function getRoadSampledPoints(road) {
+      const pts = road.points;
+      if (!pts || pts.length < 2) return pts || [];
+
+      // Si es pista de aeropuerto o tramo recto de 2 puntos sin tangente de entrada
+      if (road.curveMode === 'straight' || road.type === 'runway') return pts;
+
+      // Caso especial Asistido con 2 puntos y tangente de salida desde otra vía
+      if (pts.length === 2 && road.startTangent) {
+        const a = pts[0], b = pts[1];
+        const d = dist(a, b);
+        if (d < 24) return pts;
+        // Orientar tangente hacia el lado del destino
+        const dot = (b.x - a.x) * road.startTangent.x + (b.y - a.y) * road.startTangent.y;
+        const dir = dot >= 0 ? 1 : -1;
+        const tx = road.startTangent.x * dir;
+        const ty = road.startTangent.y * dir;
+        // Si ya está casi alineado, mantener recta limpia
+        const align = Math.abs(dot) / d;
+        if (align > 0.96) return pts;
+        const ctrlDist = Math.min(d * 0.45, 160);
+        const ctrl = { x: a.x + tx * ctrlDist, y: a.y + ty * ctrlDist };
+        const out = [];
+        const steps = 14;
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps, it = 1 - t;
+          out.push({
+            x: it * it * a.x + 2 * it * t * ctrl.x + t * t * b.x,
+            y: it * it * a.y + 2 * it * t * ctrl.y + t * t * b.y
+          });
+        }
+        return out;
+      }
+
+      if (pts.length === 2) return pts;
+
+      // Modo Asistido (esquinas suaves coherentes tipo ingeniería vial)
+      if (road.curveMode === 'assisted' || road.curveMode === 'fillet') {
+        const out = [pts[0]];
+        for (let i = 1; i < pts.length - 1; i++) {
+          const prev = pts[i - 1], curr = pts[i], next = pts[i + 1];
+          const d1 = dist(prev, curr), d2 = dist(curr, next);
+          const r = Math.min(d1 * 0.4, d2 * 0.4, 52);
+          if (r < 3) { out.push(curr); continue; }
+          const pA = { x: curr.x + ((prev.x - curr.x) / d1) * r, y: curr.y + ((prev.y - curr.y) / d1) * r };
+          const pB = { x: curr.x + ((next.x - curr.x) / d2) * r, y: curr.y + ((next.y - curr.y) / d2) * r };
+          const steps = 8;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps, it = 1 - t;
+            out.push({
+              x: it * it * pA.x + 2 * it * t * curr.x + t * t * pB.x,
+              y: it * it * pA.y + 2 * it * t * curr.y + t * t * pB.y
+            });
+          }
+        }
+        out.push(pts[pts.length - 1]);
+        return out;
+      }
+
+      // Modo Libre ya suavizado con Chaikin
+      return pts;
+    }
+
+    function traceSampledPath(c, sampled) {
+      if (sampled.length < 2) return;
+      c.beginPath();
+      c.moveTo(sampled[0].x, sampled[0].y);
+      for (let i = 1; i < sampled.length; i++) c.lineTo(sampled[i].x, sampled[i].y);
+    }
+
+    function getRoadConfigResolved(road, st) {
+      const base = st.roads[road.type] || st.roads.street;
+      const scale = road.widthScale || 1.0;
+      return {
+        ...base,
+        fill: road.customColor || base.fill,
+        stroke: road.customStroke || base.stroke,
+        width: base.width * scale
+      };
+    }
+
+    // Detecta intersecciones reales (nodos compartidos, uniones T y cruces) en un mismo nivel
+    function computeLevelIntersections(items) {
+      const junctions = [];
+      const addJunction = (x, y, radius) => {
+        for (const j of junctions) {
+          if (Math.hypot(j.x - x, j.y - y) < 8) {
+            j.radius = Math.max(j.radius, radius);
+            return;
+          }
+        }
+        junctions.push({ x, y, radius });
+      };
+
+      for (let i = 0; i < items.length; i++) {
+        const A = items[i];
+        const aStart = A.sampled[0];
+        const aEnd = A.sampled[A.sampled.length - 1];
+
+        for (let j = i + 1; j < items.length; j++) {
+          const B = items[j];
+          const maxW = Math.max(A.cfg.width, B.cfg.width);
+          const tol = maxW * 0.55 + 4;
+
+          // 1. Extremos de A tocando cualquier tramo de B (uniones T o nodos compartidos)
+          for (const endPt of [aStart, aEnd]) {
+            for (let k = 0; k < B.sampled.length - 1; k++) {
+              const proj = projectPointToSegment(endPt, B.sampled[k], B.sampled[k + 1]);
+              if (proj.d < tol) { addJunction(proj.x, proj.y, maxW * 0.62); break; }
+            }
+          }
+          // 2. Extremos de B tocando cualquier tramo de A
+          const bStart = B.sampled[0];
+          const bEnd = B.sampled[B.sampled.length - 1];
+          for (const endPt of [bStart, bEnd]) {
+            for (let k = 0; k < A.sampled.length - 1; k++) {
+              const proj = projectPointToSegment(endPt, A.sampled[k], A.sampled[k + 1]);
+              if (proj.d < tol) { addJunction(proj.x, proj.y, maxW * 0.62); break; }
+            }
+          }
+          // 3. Cruces reales de segmentos (X)
+          for (let ka = 0; ka < A.sampled.length - 1; ka++) {
+            for (let kb = 0; kb < B.sampled.length - 1; kb++) {
+              const inter = segmentIntersection(A.sampled[ka], A.sampled[ka + 1], B.sampled[kb], B.sampled[kb + 1]);
+              if (inter) addJunction(inter.x, inter.y, maxW * 0.72);
+            }
+          }
+        }
+      }
+      return junctions;
+    }
+
+    // Dibuja marcas viales respetando las reglas del estilo y omitiendo zonas de cruce
+    function drawRoadMarkings(c, sampled, cfg, road, st, junctions) {
+      if (sampled.length < 2) return;
+      const rules = st.rules;
+      c.save();
+
+      // 1. Ferrocarril (durmientes)
+      if (cfg.rail) {
+        c.strokeStyle = cfg.stroke;
+        c.lineWidth = 1.6;
+        const step = 9, half = cfg.width * 0.7;
+        let carry = 0;
+        for (let i = 0; i < sampled.length - 1; i++) {
+          const a = sampled[i], b = sampled[i + 1];
+          const segLen = dist(a, b);
+          if (segLen < 0.01) continue;
+          const nx = -(b.y - a.y) / segLen, ny = (b.x - a.x) / segLen;
+          let d = carry;
+          while (d < segLen) {
+            const t = d / segLen;
+            const px = a.x + (b.x - a.x) * t, py = a.y + (b.y - a.y) * t;
+            c.beginPath();
+            c.moveTo(px - nx * half, py - ny * half);
+            c.lineTo(px + nx * half, py + ny * half);
+            c.stroke();
+            d += step;
+          }
+          carry = d - segLen;
+        }
+        traceSampledPath(c, sampled);
+        c.strokeStyle = cfg.center || '#ffffff';
+        c.lineWidth = Math.max(1.2, cfg.width * 0.24);
+        c.setLineDash([6, 6]);
+        c.stroke();
+        c.restore();
+        return;
+      }
+
+      // 2. Pista de aeropuerto: depende estrictamente de rules.runwayStyle
+      if (cfg.runway) {
+        if (rules.runwayStyle === 'technical') {
+          traceSampledPath(c, sampled);
+          c.strokeStyle = cfg.center || '#ffffff';
+          c.lineWidth = Math.max(2, cfg.width * 0.09);
+          c.setLineDash([16, 14]);
+          c.stroke();
+          c.setLineDash([]);
+
+          const drawThreshold = (pStart, pNext) => {
+            if (dist(pStart, pNext) < 12) return;
+            const angle = Math.atan2(pNext.y - pStart.y, pNext.x - pStart.x);
+            c.save();
+            c.translate(pStart.x, pStart.y);
+            c.rotate(angle);
+            c.fillStyle = cfg.center || '#ffffff';
+            const bars = 4, span = cfg.width * 0.72;
+            for (let k = 0; k < bars; k++) {
+              const yOff = -span / 2 + (k + 0.5) * (span / bars);
+              c.fillRect(6, yOff - 1.3, 14, 2.6);
+            }
+            c.restore();
+          };
+          drawThreshold(sampled[0], sampled[1]);
+          drawThreshold(sampled[sampled.length - 1], sampled[sampled.length - 2]);
+        }
+        // En 'gta_flat' y 'minimal' NO se dibuja piano blanco ni líneas punteadas: queda una plataforma recta y plana
+        c.restore();
+        return;
+      }
+
+      // 3. Rodaje de aeropuerto: solo lleva línea amarilla en estilos técnicos
+      if (cfg.taxiway) {
+        if (rules.runwayStyle === 'technical' && cfg.center) {
+          traceSampledPath(c, sampled);
+          c.strokeStyle = cfg.center;
+          c.lineWidth = Math.max(1.4, cfg.width * 0.14);
+          c.stroke();
+        }
+        c.restore();
+        return;
+      }
+
+      // 4. Mediana de autopista o línea central de avenida (recortando intersecciones)
+      const isHighway = road.type === 'highway';
+      const shouldDraw = (isHighway && rules.drawHighwayMedian && cfg.center) ||
+                         (!isHighway && rules.drawCenterLines && cfg.center);
+      if (!shouldDraw) { c.restore(); return; }
+
+      // Recortar visualmente los tramos que caen dentro de una intersección real
+      const drawClipped = (strokeStyle, lineWidth, dash) => {
+        c.strokeStyle = strokeStyle;
+        c.lineWidth = lineWidth;
+        c.setLineDash(dash || []);
+        c.beginPath();
+        let penDown = false;
+        for (let i = 0; i < sampled.length - 1; i++) {
+          const a = sampled[i], b = sampled[i + 1];
+          const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
+          const inJunction = junctions.some(j => Math.hypot(mid.x - j.x, mid.y - j.y) < j.radius * 1.15);
+          if (inJunction) {
+            penDown = false;
+            continue;
+          }
+          if (!penDown) { c.moveTo(a.x, a.y); penDown = true; }
+          c.lineTo(b.x, b.y);
+        }
+        c.stroke();
+      };
+
+      if (isHighway) {
+        if (rules.roadStrokeWidth > 0) drawClipped(cfg.stroke, Math.max(2.4, cfg.width * 0.18), []);
+        drawClipped(cfg.center, Math.max(1.2, cfg.width * 0.11), []);
+      } else {
+        drawClipped(cfg.center, Math.max(1.1, cfg.width * 0.12), [8, 9]);
+      }
+
+      c.restore();
+    }
+
+    // Renderizado por nivel con terminaciones rectas (butt) e intersecciones fusionadas
+    function buildRoadLevelCache(roadsList, st, isElevated) {
+      if (!roadsList.length) return { items: [], junctions: [] };
+      const sorted = [...roadsList].sort((a, b) => (ROAD_PRIORITY[a.type] || 5) - (ROAD_PRIORITY[b.type] || 5));
+      const items = sorted.map(road => ({
+        road,
+        cfg: getRoadConfigResolved(road, st),
+        sampled: getRoadSampledPoints(road)
+      })).filter(it => it.sampled.length >= 2);
+      const junctions = isElevated ? [] : computeLevelIntersections(items);
+      return { items, junctions };
+    }
+
+    function rebuildRoadsCache() {
+      const st = getActiveStyle();
+      roadsCache.tunnel   = buildRoadLevelCache(state.roads.filter(r => r.elevation === -1), st, false);
+      roadsCache.surface  = buildRoadLevelCache(state.roads.filter(r => !r.elevation || r.elevation === 0), st, false);
+      roadsCache.elevated = buildRoadLevelCache(state.roads.filter(r => r.elevation === 1), st, true);
+      roadsDirty = false;
+    }
+
+    function renderRoadItems(c, items, junctions, st, isElevated = false, isTunnel = false) {
+      if (!items.length) return;
+      const rules = st.rules;
+
+      c.save();
+      // Terminaciones rectas y nítidas (evita el aspecto de cápsula / "fideo")
+      c.lineCap = 'butt';
+      c.lineJoin = 'round';
+      if (isTunnel) c.globalAlpha = 0.5;
+
+      const strokeW = rules.roadStrokeWidth;
+
+      if (isElevated) {
+        // Puentes y viaductos elevados con sombra independiente
+        for (const it of items) {
+          c.save();
+          c.shadowColor = 'rgba(0,0,0,0.52)';
+          c.shadowBlur = 11;
+          c.shadowOffsetY = 5;
+          traceSampledPath(c, it.sampled);
+          c.strokeStyle = it.cfg.stroke;
+          c.lineWidth = it.cfg.width + Math.max(2.4, strokeW * 2);
+          c.stroke();
+          c.restore();
+
+          traceSampledPath(c, it.sampled);
+          c.strokeStyle = it.cfg.fill;
+          c.lineWidth = it.cfg.width;
+          c.stroke();
+
+          drawRoadMarkings(c, it.sampled, it.cfg, it.road, st, []);
+        }
+        c.restore();
+        return;
+      }
+
+      // PASADA 1: Bordes/casings (solo si el estilo usa borde o es pista/túnel)
+      if (strokeW > 0 || isTunnel) {
+        for (const it of items) {
+          const extra = it.road.type === 'runway' ? 3 : strokeW * 2;
+          if (extra <= 0 && !isTunnel) continue;
+          traceSampledPath(c, it.sampled);
+          c.strokeStyle = it.cfg.stroke;
+          c.lineWidth = it.cfg.width + (isTunnel ? Math.max(2.5, extra) : extra);
+          c.setLineDash((it.cfg.dashed || isTunnel) ? [10, 8] : []);
+          c.stroke();
+        }
+        c.setLineDash([]);
+      }
+
+      // PASADA 2: Rellenos de calzada ordenados por jerarquía -> fusiona intersecciones sin bordes internos
+      for (const it of items) {
+        c.save();
+        if (rules.glow) {
+          c.shadowColor = it.cfg.fill;
+          c.shadowBlur = 8;
+        }
+        traceSampledPath(c, it.sampled);
+        c.strokeStyle = it.cfg.fill;
+        c.lineWidth = it.cfg.width;
+        if (it.cfg.dashed || isTunnel) c.setLineDash([10, 8]);
+        c.stroke();
+        c.restore();
+      }
+
+      // Relleno de unión únicamente en intersecciones reales para evitar muescas por lineCap:'butt'
+      for (const j of junctions) {
+        let topItem = null;
+        for (const it of items) {
+          for (let k = 0; k < it.sampled.length - 1; k++) {
+            if (pointToSegmentDist(j, it.sampled[k], it.sampled[k + 1]) < it.cfg.width * 0.65 + 4) {
+              topItem = it;
+              break;
+            }
+          }
+        }
+        if (topItem) {
+          c.beginPath();
+          c.arc(j.x, j.y, topItem.cfg.width * 0.5, 0, Math.PI * 2);
+          c.fillStyle = topItem.cfg.fill;
+          c.fill();
+        }
+      }
+
+      // PASADA 3: Marcas viales (respetando estilo y omitiendo intersecciones)
+      for (const it of items) {
+        drawRoadMarkings(c, it.sampled, it.cfg, it.road, st, junctions);
+      }
+
+      c.restore();
+    }
+
+    function renderRoadGroup(c, roadsList, st, isElevated = false, isTunnel = false) {
+      if (!roadsList.length) return;
+      const { items, junctions } = buildRoadLevelCache(roadsList, st, isElevated);
+      renderRoadItems(c, items, junctions, st, isElevated, isTunnel);
+    }
+
+    // Colisión y auto-limpieza de edificios debajo de vías (salvo túneles)
+    function collidesWithAnyRoad(x, y, extraRadius = 0, roadsSubset = state.roads) {
+      const st = getActiveStyle();
+      const pt = { x, y };
+      for (const r of roadsSubset) {
+        if (r.elevation === -1) continue;
+        const cfg = getRoadConfigResolved(r, st);
+        const threshold = (cfg.width * 0.5) + 3 + extraRadius;
+        const sampled = getRoadSampledPoints(r);
+        for (let i = 0; i < sampled.length - 1; i++) {
+          if (pointToSegmentDist(pt, sampled[i], sampled[i + 1]) < threshold) return true;
+        }
+      }
+      return false;
+    }
+
+    function pruneBuildingsUnderRoads(roadsSubset = state.roads) {
+      const before = state.buildings.length;
+      state.buildings = state.buildings.filter(b => {
+        if (b.kind === 'poly' && b.points && b.points.length) {
+          let cx = 0, cy = 0;
+          for (const p of b.points) { cx += p.x; cy += p.y; }
+          cx /= b.points.length; cy /= b.points.length;
+          return !collidesWithAnyRoad(cx, cy, 4, roadsSubset);
+        }
+        return !collidesWithAnyRoad(b.x, b.y, Math.min(b.w, b.h) * 0.42, roadsSubset);
+      });
+      return before - state.buildings.length;
+    }
+
+    // =========================================================================
+    // 8. DETECCIÓN DE ISLAS (FLOOD-FILL)
+    // =========================================================================
+    function findIslandAtWorld(wx, wy) {
+      const gx = Math.floor(wx / CELL_SIZE), gy = Math.floor(wy / CELL_SIZE);
+      if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return null;
+      const startIdx = gy * GRID_W + gx;
+      if (state.terrain[startIdx] === TERRAIN.WATER) return null;
+
+      const visited = new Uint8Array(GRID_W * GRID_H);
+      const queue = [startIdx];
+      visited[startIdx] = 1;
+      const cells = [];
+      let head = 0;
+      while (head < queue.length) {
+        const idx = queue[head++];
+        cells.push(idx);
+        const cx = idx % GRID_W, cy = (idx - cx) / GRID_W;
+        const neighbors = [
+          cx > 0 ? idx - 1 : -1, cx < GRID_W - 1 ? idx + 1 : -1,
+          cy > 0 ? idx - GRID_W : -1, cy < GRID_H - 1 ? idx + GRID_W : -1
+        ];
+        for (const n of neighbors) {
+          if (n !== -1 && !visited[n] && state.terrain[n] !== TERRAIN.WATER) {
+            visited[n] = 1; queue.push(n);
+          }
+        }
+      }
+      return cells;
+    }
+
+    function getCellsCentroid(cells) {
+      let sx = 0, sy = 0;
+      for (const idx of cells) {
+        sx += ((idx % GRID_W) + 0.5) * CELL_SIZE;
+        sy += (Math.floor(idx / GRID_W) + 0.5) * CELL_SIZE;
+      }
+      return { x: sx / cells.length, y: sy / cells.length };
+    }
+
+    // =========================================================================
+    // 9. RENDERIZADO PRINCIPAL
+    // =========================================================================
+    let renderRequested = false;
+    function requestRender() {
+      if (!renderRequested) {
+        renderRequested = true;
+        requestAnimationFrame(() => render());
+      }
+    }
+
+    function renderBuildingsLayer(c, st, isExport) {
+      const bStyle = st.rules.buildingStyle;
+      if (!state.buildings.length) return;
+
+      // En 'merged_blocks' (Clásico 2000s / Nocturno / Neón 80s):
+      // primero dibujamos un contorno sutil continuo y luego todos los rellenos encima para fusionar manzanas
+      if (bStyle === 'merged_blocks') {
+        c.save();
+        for (const b of state.buildings) {
+          c.save();
+          c.fillStyle = st.buildingStroke;
+          if (b.kind === 'poly' && b.points.length >= 3) {
+            c.beginPath();
+            c.moveTo(b.points[0].x, b.points[0].y);
+            for (let i = 1; i < b.points.length; i++) c.lineTo(b.points[i].x, b.points[i].y);
+            c.closePath();
+            c.lineWidth = 3; c.strokeStyle = st.buildingStroke; c.stroke();
+          } else {
+            c.translate(b.x, b.y); c.rotate(b.angle || 0);
+            c.fillRect(-b.w / 2 - 1.2, -b.h / 2 - 1.2, b.w + 2.4, b.h + 2.4);
+          }
+          c.restore();
+        }
+        for (const b of state.buildings) {
+          const isSel = !isExport && state.selectedElement?.kind === 'building' && state.selectedElement.id === b.id;
+          c.save();
+          c.fillStyle = b.customColor || st.building;
+          if (b.kind === 'poly' && b.points.length >= 3) {
+            c.beginPath();
+            c.moveTo(b.points[0].x, b.points[0].y);
+            for (let i = 1; i < b.points.length; i++) c.lineTo(b.points[i].x, b.points[i].y);
+            c.closePath();
+            c.fill();
+            if (isSel) { c.strokeStyle = '#3b82f6'; c.lineWidth = 2.5; c.stroke(); }
+          } else {
+            c.translate(b.x, b.y); c.rotate(b.angle || 0);
+            c.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+            if (isSel) { c.strokeStyle = '#3b82f6'; c.lineWidth = 2.5; c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h); }
+          }
+          c.restore();
+        }
+        c.restore();
+        return;
+      }
+
+      // Otros estilos: 'outlined', 'flat_soft', 'shadowed', 'neon_wire'
+      for (const b of state.buildings) {
+        const isSel = !isExport && state.selectedElement?.kind === 'building' && state.selectedElement.id === b.id;
+        c.save();
+        if (bStyle === 'shadowed') {
+          c.shadowColor = 'rgba(0,0,0,0.4)'; c.shadowBlur = 4; c.shadowOffsetX = 2; c.shadowOffsetY = 2;
+        } else if (bStyle === 'neon_wire') {
+          c.shadowColor = st.buildingStroke; c.shadowBlur = 5;
+        }
+        c.fillStyle = b.customColor || st.building;
+        c.strokeStyle = isSel ? '#3b82f6' : st.buildingStroke;
+        c.lineWidth = isSel ? 2.5 : (bStyle === 'flat_soft' ? 0.8 : 1.3);
+
+        if (b.kind === 'poly' && b.points && b.points.length >= 3) {
+          c.beginPath();
+          c.moveTo(b.points[0].x, b.points[0].y);
+          for (let i = 1; i < b.points.length; i++) c.lineTo(b.points[i].x, b.points[i].y);
+          c.closePath();
+          c.fill();
+          if (bStyle !== 'flat_soft' || isSel) c.stroke();
+        } else {
+          c.translate(b.x, b.y); c.rotate(b.angle || 0);
+          c.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+          if (bStyle !== 'flat_soft' || isSel) c.strokeRect(-b.w / 2, -b.h / 2, b.w, b.h);
+        }
+        c.restore();
+      }
+    }
+
+    function render(targetCtx = ctx, customW = viewW, customH = viewH, isExport = false) {
+      if (!targetCtx || typeof targetCtx.save !== 'function') targetCtx = ctx;
+      if (!isExport) renderRequested = false;
+
+      const st = getActiveStyle();
+      if (terrainDirty) rebuildTerrainCanvas();
+      if (zonesDirty) rebuildZonesCanvas();
+      if (roadsDirty) rebuildRoadsCache();
+
+      targetCtx.save();
+      if (!isExport) targetCtx.scale(dpr, dpr);
+
+      targetCtx.fillStyle = st.waterDeep;
+      targetCtx.fillRect(0, 0, customW, customH);
+
+      if (!isExport) {
+        targetCtx.translate(customW / 2, customH / 2);
+        targetCtx.scale(state.camera.zoom, state.camera.zoom);
+        targetCtx.translate(-state.camera.x, -state.camera.y);
+      }
+
+      // 1. Terreno
+      if (state.layers.terrain) {
+        targetCtx.imageSmoothingEnabled = !!state.layers.terrainSmoothing;
+        targetCtx.drawImage(terrainCanvas, 0, 0, WORLD_W, WORLD_H);
+        targetCtx.imageSmoothingEnabled = true;
+
+        if (state.layers.cleanCoast && coastPath) {
+          targetCtx.save();
+          targetCtx.lineCap = 'round';
+          targetCtx.lineJoin = 'round';
+          if (st.rules.coastStyle === 'glow' || st.rules.coastStyle === 'satellite_foam') {
+            targetCtx.strokeStyle = st.coastGlow;
+            targetCtx.lineWidth = 10;
+            targetCtx.stroke(coastPath);
+          } else if (st.rules.coastStyle === 'double_contour') {
+            targetCtx.strokeStyle = st.coastGlow;
+            targetCtx.lineWidth = 8;
+            targetCtx.stroke(coastPath);
+          }
+          targetCtx.strokeStyle = st.coastStroke;
+          targetCtx.lineWidth = 4.5;
+          targetCtx.stroke(coastPath);
+          targetCtx.restore();
+        }
+      } else {
+        targetCtx.fillStyle = st.water;
+        targetCtx.fillRect(0, 0, WORLD_W, WORLD_H);
+      }
+
+      // 2. Grilla
+      if (state.layers.grid) {
+        targetCtx.strokeStyle = st.gridColor || 'rgba(148,163,184,0.12)';
+        targetCtx.lineWidth = 1;
+        const step = 96;
+        targetCtx.beginPath();
+        for (let x = 0; x <= WORLD_W; x += step) { targetCtx.moveTo(x, 0); targetCtx.lineTo(x, WORLD_H); }
+        for (let y = 0; y <= WORLD_H; y += step) { targetCtx.moveTo(0, y); targetCtx.lineTo(WORLD_W, y); }
+        targetCtx.stroke();
+      }
+
+      // 3. Zonas (desde caché offscreen en una sola llamada drawImage)
+      if (state.layers.zones) {
+        targetCtx.drawImage(zonesCanvas, 0, 0, WORLD_W, WORLD_H);
+        if (!isExport && state.selectedElement?.kind === 'zone') {
+          const selZone = state.zones.find(z => z.id === state.selectedElement.id);
+          if (selZone) drawZone(targetCtx, selZone, true);
+        }
+      }
+
+      // Preselección de islas
+      if (!isExport && state.selectedIslands.length > 0) {
+        targetCtx.save();
+        targetCtx.fillStyle = 'rgba(59, 130, 246, 0.35)';
+        for (const island of state.selectedIslands) {
+          for (const idx of island) {
+            targetCtx.fillRect((idx % GRID_W) * CELL_SIZE, Math.floor(idx / GRID_W) * CELL_SIZE, CELL_SIZE + 0.5, CELL_SIZE + 0.5);
+          }
+        }
+        targetCtx.restore();
+      }
+
+      // 4. Túneles (elevación -1, desde roadsCache)
+      if (state.layers.roads) {
+        renderRoadItems(targetCtx, roadsCache.tunnel.items, roadsCache.tunnel.junctions, st, false, true);
+      }
+
+      // 5. Edificios / Bloques
+      if (state.layers.buildings) {
+        renderBuildingsLayer(targetCtx, st, isExport);
+      }
+
+      // 6. Vías en superficie (0) y puentes (1) desde roadsCache
+      if (state.layers.roads) {
+        renderRoadItems(targetCtx, roadsCache.surface.items, roadsCache.surface.junctions, st, false, false);
+        renderRoadItems(targetCtx, roadsCache.elevated.items, roadsCache.elevated.junctions, st, true, false);
+
+        // Nodos editables de vía seleccionada
+        if (!isExport && state.selectedElement?.kind === 'road') {
+          const selRoad = state.roads.find(r => r.id === state.selectedElement.id);
+          if (selRoad) {
+            targetCtx.save();
+            const nr = 6 / Math.max(0.45, state.camera.zoom);
+            for (const pt of selRoad.points) {
+              targetCtx.beginPath();
+              targetCtx.arc(pt.x, pt.y, nr, 0, Math.PI * 2);
+              targetCtx.fillStyle = '#3b82f6';
+              targetCtx.fill();
+              targetCtx.lineWidth = 2 / Math.max(0.45, state.camera.zoom);
+              targetCtx.strokeStyle = '#ffffff';
+              targetCtx.stroke();
+            }
+            targetCtx.restore();
+          }
+        }
+      }
+
+      // Previsualización de vía en modo Asistido
+      if (!isExport && state.drawingRoad && state.drawingRoad.points.length > 0) {
+        const previewRoad = {
+          ...state.drawingRoad,
+          points: [...state.drawingRoad.points, state.snapPreview || state.hoverWorld]
+        };
+        renderRoadGroup(targetCtx, [previewRoad], st, previewRoad.elevation === 1, previewRoad.elevation === -1);
+        const nr = 4.5 / Math.max(0.45, state.camera.zoom);
+        for (const pt of state.drawingRoad.points) {
+          targetCtx.beginPath();
+          targetCtx.arc(pt.x, pt.y, nr, 0, Math.PI * 2);
+          targetCtx.fillStyle = '#10b981';
+          targetCtx.fill();
+          targetCtx.strokeStyle = '#ffffff';
+          targetCtx.lineWidth = 1.5 / Math.max(0.45, state.camera.zoom);
+          targetCtx.stroke();
+        }
+      }
+
+      // Previsualización de vía en modo Libre (arrastrando)
+      if (!isExport && state.freehandRoad && state.freehandRoad.points.length >= 2) {
+        renderRoadGroup(targetCtx, [state.freehandRoad], st, state.freehandRoad.elevation === 1, state.freehandRoad.elevation === -1);
+      }
+
+      // Previsualización de rotonda
+      if (!isExport && state.tool === 'road' && state.roadConfig.mode === 'roundabout') {
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.arc(state.hoverWorld.x, state.hoverWorld.y, state.roadConfig.roundaboutRadius, 0, Math.PI * 2);
+        targetCtx.strokeStyle = '#3b82f6';
+        targetCtx.lineWidth = 3 / Math.max(0.4, state.camera.zoom);
+        targetCtx.setLineDash([6, 4]);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+
+      // Previsualización de bloque arrastrado
+      if (!isExport && state.draggingRect) {
+        const dr = state.draggingRect;
+        const cx = (dr.startX + dr.endX) / 2, cy = (dr.startY + dr.endY) / 2;
+        const cos = Math.cos(-dr.angle), sin = Math.sin(-dr.angle);
+        const dx = dr.endX - dr.startX, dy = dr.endY - dr.startY;
+        const w = Math.max(10, Math.abs(dx * cos - dy * sin));
+        const h = Math.max(10, Math.abs(dx * sin + dy * cos));
+        targetCtx.save();
+        targetCtx.translate(cx, cy); targetCtx.rotate(dr.angle);
+        targetCtx.fillStyle = hexToRgba(state.buildingConfig.useCustomColor ? state.buildingConfig.customColor : '#3b82f6', 0.45);
+        targetCtx.strokeStyle = '#ffffff';
+        targetCtx.lineWidth = 1.8 / Math.max(0.4, state.camera.zoom);
+        targetCtx.fillRect(-w / 2, -h / 2, w, h);
+        targetCtx.strokeRect(-w / 2, -h / 2, w, h);
+        targetCtx.restore();
+      }
+
+      // Previsualización de edificio poligonal
+      if (!isExport && state.drawingBuildingPoly && state.drawingBuildingPoly.points.length > 0) {
+        const pts = [...state.drawingBuildingPoly.points, state.hoverWorld];
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) targetCtx.lineTo(pts[i].x, pts[i].y);
+        targetCtx.closePath();
+        targetCtx.fillStyle = hexToRgba(state.buildingConfig.useCustomColor ? state.buildingConfig.customColor : st.building, 0.55);
+        targetCtx.fill();
+        targetCtx.strokeStyle = '#ffffff';
+        targetCtx.lineWidth = 2 / Math.max(0.45, state.camera.zoom);
+        targetCtx.setLineDash([6, 4]);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+
+      // Previsualización de zona manual
+      if (!isExport && state.drawingZone && state.drawingZone.points.length > 0) {
+        const pts = [...state.drawingZone.points, state.hoverWorld];
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) targetCtx.lineTo(pts[i].x, pts[i].y);
+        targetCtx.closePath();
+        targetCtx.fillStyle = hexToRgba(state.zoneConfig.color, 0.25);
+        targetCtx.fill();
+        targetCtx.strokeStyle = state.zoneConfig.color;
+        targetCtx.lineWidth = 2.5 / Math.max(0.45, state.camera.zoom);
+        targetCtx.setLineDash([8, 6]);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+
+      // 7. Etiquetas de zonas
+      if (state.layers.labels && state.layers.zones) {
+        targetCtx.save();
+        targetCtx.font = st.font;
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+        for (const z of state.zones) {
+          if (!z.name) continue;
+          const c = getZoneCentroid(z);
+          if (!c) continue;
+          const label = z.zoneType === 'city' ? z.name.toUpperCase() : z.name;
+          targetCtx.lineWidth = 5;
+          targetCtx.strokeStyle = st.textStroke;
+          targetCtx.strokeText(label, c.x, c.y);
+          targetCtx.fillStyle = st.textColor;
+          targetCtx.fillText(label, c.x, c.y);
+        }
+        targetCtx.restore();
+      }
+
+      // 8. Marcadores
+      if (state.layers.blips) {
+        for (const b of state.blips) {
+          const isSel = !isExport && state.selectedElement?.kind === 'blip' && state.selectedElement.id === b.id;
+          drawBlip(targetCtx, b, isSel, isExport ? 1 : state.camera.zoom);
+        }
+      }
+
+      // Indicador visual de Snap magnético
+      if (!isExport && state.tool === 'road' && state.roadConfig.mode !== 'roundabout' && state.snapPreview) {
+        const sp = state.snapPreview;
+        const r = 9 / Math.max(0.45, state.camera.zoom);
+        targetCtx.save();
+        targetCtx.translate(sp.x, sp.y);
+        targetCtx.strokeStyle = sp.kind === 'node' ? '#22c55e' : '#38bdf8';
+        targetCtx.lineWidth = 2.4 / Math.max(0.45, state.camera.zoom);
+        if (sp.kind === 'node') {
+          targetCtx.beginPath(); targetCtx.arc(0, 0, r, 0, Math.PI * 2); targetCtx.stroke();
+        } else {
+          targetCtx.beginPath();
+          targetCtx.moveTo(0, -r); targetCtx.lineTo(r, 0);
+          targetCtx.lineTo(0, r);  targetCtx.lineTo(-r, 0);
+          targetCtx.closePath(); targetCtx.stroke();
+        }
+        targetCtx.restore();
+      }
+
+      // Cursor de pincel de terreno o bloque ordenado
+      if (!isExport && state.tool === 'terrain') {
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.arc(state.hoverWorld.x, state.hoverWorld.y, state.terrainBrush.size * CELL_SIZE, 0, Math.PI * 2);
+        targetCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+        targetCtx.lineWidth = 1.5 / Math.max(0.4, state.camera.zoom);
+        targetCtx.setLineDash([5, 4]);
+        targetCtx.stroke();
+        targetCtx.restore();
+      } else if (!isExport && state.tool === 'building' && state.buildingConfig.mode === 'block') {
+        const angle = state.buildingConfig.alignToRoad
+          ? (findNearestRoadAngle(state.hoverWorld) ?? (state.buildingConfig.angleDeg * Math.PI / 180))
+          : (state.buildingConfig.angleDeg * Math.PI / 180);
+        const s = state.buildingConfig.size;
+        targetCtx.save();
+        targetCtx.translate(state.hoverWorld.x, state.hoverWorld.y);
+        targetCtx.rotate(angle);
+        targetCtx.strokeStyle = '#3b82f6';
+        targetCtx.lineWidth = 1.8 / Math.max(0.4, state.camera.zoom);
+        targetCtx.strokeRect(-s * 0.6, -s * 0.45, s * 1.2, s * 0.9);
+        targetCtx.restore();
+      }
+
+      targetCtx.restore();
+    }
+
+    function drawZone(c, z, isSelected) {
+      c.save();
+      if (z.mode === 'polygon' && z.points && z.points.length >= 3) {
+        c.beginPath();
+        c.moveTo(z.points[0].x, z.points[0].y);
+        for (let i = 1; i < z.points.length; i++) c.lineTo(z.points[i].x, z.points[i].y);
+        c.closePath();
+        c.fillStyle = hexToRgba(z.color, z.opacity);
+        c.fill();
+        if (z.borderStyle !== 'none' || isSelected) {
+          c.strokeStyle = isSelected ? '#ffffff' : z.color;
+          c.lineWidth = isSelected ? 4 : (z.borderStyle === 'double' ? 5 : 2.8);
+          if (z.borderStyle === 'dashed') c.setLineDash([12, 8]);
+          else if (z.borderStyle === 'dotted') c.setLineDash([3, 6]);
+          c.stroke();
+          if (z.borderStyle === 'double') {
+            c.setLineDash([]); c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+          }
+        }
+      } else if (z.mode === 'island' && z.cells && z.cells.length > 0) {
+        c.fillStyle = hexToRgba(z.color, z.opacity);
+        const cellSet = new Set(z.cells);
+        for (const idx of z.cells) {
+          c.fillRect((idx % GRID_W) * CELL_SIZE, Math.floor(idx / GRID_W) * CELL_SIZE, CELL_SIZE + 0.6, CELL_SIZE + 0.6);
+        }
+        if (z.borderStyle !== 'none' || isSelected) {
+          c.strokeStyle = isSelected ? '#ffffff' : z.color;
+          c.lineWidth = isSelected ? 4 : 2.6;
+          if (z.borderStyle === 'dashed') c.setLineDash([8, 6]);
+          else if (z.borderStyle === 'dotted') c.setLineDash([3, 5]);
+          c.beginPath();
+          for (const idx of z.cells) {
+            const x = (idx % GRID_W) * CELL_SIZE, y = Math.floor(idx / GRID_W) * CELL_SIZE;
+            if (!cellSet.has(idx - GRID_W)) { c.moveTo(x, y); c.lineTo(x + CELL_SIZE, y); }
+            if (!cellSet.has(idx + GRID_W)) { c.moveTo(x, y + CELL_SIZE); c.lineTo(x + CELL_SIZE, y + CELL_SIZE); }
+            if (!cellSet.has(idx - 1))      { c.moveTo(x, y); c.lineTo(x, y + CELL_SIZE); }
+            if (!cellSet.has(idx + 1))      { c.moveTo(x + CELL_SIZE, y); c.lineTo(x + CELL_SIZE, y + CELL_SIZE); }
+          }
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+
+    function getZoneCentroid(z) {
+      if (z.mode === 'polygon' && z.points?.length) {
+        let sx = 0, sy = 0;
+        for (const p of z.points) { sx += p.x; sy += p.y; }
+        return { x: sx / z.points.length, y: sy / z.points.length };
+      }
+      if (z.mode === 'island' && z.cells?.length) return getCellsCentroid(z.cells);
+      return null;
+    }
+
+    function drawBlip(c, b, isSelected, zoom) {
+      const def = BLIP_TYPES[b.type] || BLIP_TYPES.poi;
+      const scale = Math.max(0.75, Math.min(1.35, 1 / Math.sqrt(zoom)));
+      const r = 13 * scale;
+      c.save();
+      c.translate(b.x, b.y);
+      c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
+      c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);
+      c.fillStyle = b.customColor || def.bg; c.fill();
+      c.lineWidth = (isSelected ? 3.5 : 2) * scale;
+      c.strokeStyle = isSelected ? '#facc15' : '#ffffff'; c.stroke();
+
+      c.shadowBlur = 0; c.fillStyle = def.fg;
+      c.font = `700 ${Math.round(13 * scale)}px "Inter", sans-serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(def.icon, 0, 1);
+
+      if (b.label) {
+        c.font = `600 ${Math.round(11 * scale)}px "Inter", sans-serif`;
+        c.lineWidth = 3 * scale; c.strokeStyle = 'rgba(15,23,42,0.9)';
+        c.strokeText(b.label, 0, r + 11 * scale);
+        c.fillStyle = '#ffffff';
+        c.fillText(b.label, 0, r + 11 * scale);
+      }
+      c.restore();
+    }
+
+    // =========================================================================
+    // 10. TERRENO, BLOQUES Y SNAP MAGNÉTICO
+    // =========================================================================
+    function paintTerrainAt(wx, wy) {
+      const gx = Math.floor(wx / CELL_SIZE), gy = Math.floor(wy / CELL_SIZE);
+      const r = state.terrainBrush.size;
+      const action = state.terrainBrush.action;
+      const useCoast = action === 'sculpt' && state.terrainBrush.coastShaper;
+      const roughFactor = (state.terrainBrush.roughness / 100) * Math.max(1.2, r * 0.45);
+      const freq = 0.08 + (state.terrainBrush.frequency / 100) * 0.55;
+      let changed = false;
+      const pad = Math.ceil(roughFactor) + 2;
+
+      for (let dy = -r - pad; dy <= r + pad; dy++) {
+        for (let dx = -r - pad; dx <= r + pad; dx++) {
+          const nx = gx + dx, ny = gy + dy;
+          if (nx < 1 || nx >= GRID_W - 1 || ny < 1 || ny >= GRID_H - 1) continue;
+          const d = Math.hypot(dx, dy);
+          let jitter = 0;
+          if (useCoast) {
+            const n1 = Math.sin(nx * freq + ny * freq * 1.3);
+            const n2 = Math.cos(nx * freq * 1.7 - ny * freq * 0.8);
+            const n3 = Math.sin((nx - ny) * freq * 2.4) * 0.5;
+            jitter = ((n1 + n2 + n3) / 2.5) * roughFactor;
+          }
+          if (d <= r + jitter) {
+            const idx = ny * GRID_W + nx;
+            if (action === 'sculpt') {
+              const target = state.terrainBrush.sculptType;
+              if (state.terrain[idx] !== target) {
+                state.terrain[idx] = target;
+                if (target === TERRAIN.WATER) state.terrainPaint[idx] = null;
+                changed = true;
+              }
+            } else {
+              // Pintura de superficie estrictamente sobre tierra firme (nunca altera agua/costa)
+              if (state.terrain[idx] === TERRAIN.WATER) continue;
+              if (state.terrainBrush.paintType === 'custom') {
+                if (state.terrainPaint[idx] !== state.terrainBrush.customColor) {
+                  state.terrainPaint[idx] = state.terrainBrush.customColor;
+                  changed = true;
+                }
+              } else {
+                const bType = Number(state.terrainBrush.paintType);
+                if (state.terrain[idx] !== bType || state.terrainPaint[idx] !== null) {
+                  state.terrain[idx] = bType;
+                  state.terrainPaint[idx] = null;
+                  changed = true;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (changed) { terrainDirty = true; requestRender(); }
+    }
+
+    function placeOrderedBlockAt(wx, wy) {
+      const gx = Math.floor(wx / CELL_SIZE), gy = Math.floor(wy / CELL_SIZE);
+      if (gx < 0 || gx >= GRID_W || gy < 0 || gy >= GRID_H) return false;
+      if (state.terrain[gy * GRID_W + gx] === TERRAIN.WATER) return false;
+      const s = state.buildingConfig.size, w = s * 1.2, h = s * 0.9;
+      if (collidesWithAnyRoad(wx, wy, Math.max(w, h) * 0.45)) return false;
+      if (state.buildings.some(b => b.kind !== 'poly' && Math.hypot(b.x - wx, b.y - wy) < s * 1.05)) return false;
+
+      const angle = state.buildingConfig.alignToRoad
+        ? (findNearestRoadAngle({ x: wx, y: wy }) ?? (state.buildingConfig.angleDeg * Math.PI / 180))
+        : (state.buildingConfig.angleDeg * Math.PI / 180);
+
+      state.buildings.push({
+        id: uid(), kind: 'rect', x: wx, y: wy, w, h, angle,
+        customColor: state.buildingConfig.useCustomColor ? state.buildingConfig.customColor : null
+      });
+      requestRender();
+      return true;
+    }
+
+    // Snap magnético a nodos y segmentos existentes (retorna también tangente para curvas asistidas)
+    function computeRoadPoint(rawWorld) {
+      let pt = { x: rawWorld.x, y: rawWorld.y };
+      if (state.roadConfig.angleLock > 0 && state.drawingRoad && state.drawingRoad.points.length > 0) {
+        const last = state.drawingRoad.points[state.drawingRoad.points.length - 1];
+        const dx = pt.x - last.x, dy = pt.y - last.y, d = Math.hypot(dx, dy);
+        const step = (state.roadConfig.angleLock * Math.PI) / 180;
+        const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+        pt = { x: last.x + Math.cos(angle) * d, y: last.y + Math.sin(angle) * d };
+      }
+
+      state.snapPreview = null;
+      if (!state.roadConfig.snap) return pt;
+
+      const nodeTol = 22 / Math.max(0.4, state.camera.zoom);
+      const segTol = 18 / Math.max(0.4, state.camera.zoom);
+
+      let bestNode = null, bestNodeD = nodeTol;
+      for (const r of state.roads) {
+        for (let i = 0; i < r.points.length; i++) {
+          const p = r.points[i];
+          const d = dist(pt, p);
+          if (d < bestNodeD) {
+            bestNodeD = d;
+            // Calcular tangente del extremo si existe un vecino
+            let tangent = null;
+            const neighbor = r.points[i + 1] || r.points[i - 1];
+            if (neighbor) {
+              const len = dist(p, neighbor);
+              if (len > 1) tangent = { x: (p.x - neighbor.x) / len, y: (p.y - neighbor.y) / len };
+            }
+            bestNode = { x: p.x, y: p.y, kind: 'node', tangent };
+          }
+        }
+      }
+      if (bestNode) { state.snapPreview = bestNode; return { x: bestNode.x, y: bestNode.y }; }
+
+      let bestSeg = null, bestSegD = segTol;
+      for (const r of state.roads) {
+        const sampled = getRoadSampledPoints(r);
+        for (let i = 0; i < sampled.length - 1; i++) {
+          const proj = projectPointToSegment(pt, sampled[i], sampled[i + 1]);
+          if (proj.d < bestSegD) {
+            bestSegD = proj.d;
+            // Tangente perpendicular al segmento para salidas en T naturales
+            bestSeg = { x: proj.x, y: proj.y, kind: 'segment', tangent: { x: -proj.ty, y: proj.tx } };
+          }
+        }
+      }
+      if (bestSeg) { state.snapPreview = bestSeg; return { x: bestSeg.x, y: bestSeg.y }; }
+      return pt;
+    }
+
+    function placeRoundaboutAt(world) {
+      const r = state.roadConfig.roundaboutRadius, steps = 20, pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        pts.push({ x: world.x + Math.cos(a) * r, y: world.y + Math.sin(a) * r });
+      }
+      const newRoad = {
+        id: uid(), type: state.roadConfig.type, elevation: state.roadConfig.elevation,
+        curveMode: 'straight', widthScale: state.roadConfig.widthScale,
+        customColor: state.roadConfig.useCustomColor ? state.roadConfig.customColor : null,
+        points: pts
+      };
+      state.roads.push(newRoad);
+      roadsDirty = true;
+      if (state.roadConfig.autoClearBuildings && newRoad.elevation >= 0) pruneBuildingsUnderRoads([newRoad]);
+      pushHistory(); requestRender(); showToast('Rotonda colocada');
+    }
+
+    // =========================================================================
+    // 11. INTERACCIÓN (MOUSE + TÁCTIL MULTI-TOUCH)
+    // =========================================================================
+    const pointers = new Map();
+    let isPanning = false, isPainting = false;
+    let lastPan = { x: 0, y: 0 };
+    let pinchStartDist = 0, pinchStartZoom = 1;
+
+    // Control estricto de gestos táctiles (evita ediciones accidentales al pellizcar)
+    let isPinching = false;
+    let pendingTouch = null;
+    let touchDelayTimer = null;
+    let gestureRollback = null;
+    let touchDidMutate = false;
+
+    function captureGestureRollback() {
+      return {
+        snap: {
+          terrain: new Uint8Array(state.terrain),
+          terrainPaint: state.terrainPaint.slice(),
+          roads: JSON.parse(JSON.stringify(state.roads)),
+          buildings: JSON.parse(JSON.stringify(state.buildings)),
+          zones: JSON.parse(JSON.stringify(state.zones)),
+          blips: JSON.parse(JSON.stringify(state.blips)),
+          drawingRoad: state.drawingRoad ? JSON.parse(JSON.stringify(state.drawingRoad)) : null,
+          drawingZone: state.drawingZone ? JSON.parse(JSON.stringify(state.drawingZone)) : null,
+          drawingBuildingPoly: state.drawingBuildingPoly ? JSON.parse(JSON.stringify(state.drawingBuildingPoly)) : null,
+          selectedIslands: state.selectedIslands.map(isl => isl.slice())
+        },
+        historyLen: state.history.length,
+        historyIndex: state.historyIndex
+      };
+    }
+
+    function revertGestureRollback() {
+      if (!gestureRollback) return;
+      const { snap, historyLen, historyIndex } = gestureRollback;
+      state.terrain = new Uint8Array(snap.terrain);
+      state.terrainPaint = snap.terrainPaint.slice();
+      state.roads = JSON.parse(JSON.stringify(snap.roads));
+      state.buildings = JSON.parse(JSON.stringify(snap.buildings));
+      state.zones = JSON.parse(JSON.stringify(snap.zones));
+      state.blips = JSON.parse(JSON.stringify(snap.blips));
+      state.drawingRoad = snap.drawingRoad;
+      state.drawingZone = snap.drawingZone;
+      state.drawingBuildingPoly = snap.drawingBuildingPoly;
+      state.selectedIslands = snap.selectedIslands;
+      if (!state.drawingRoad && !state.drawingZone && !state.drawingBuildingPoly) {
+        hideDrawingBar();
+      }
+      if (state.history.length > historyLen) {
+        state.history = state.history.slice(0, historyLen);
+        state.historyIndex = historyIndex;
+      }
+      state.selectedElement = null;
+      hideContextMenu();
+      terrainDirty = true;
+      zonesDirty = true;
+      roadsDirty = true;
+      updateUndoRedoUI();
+      renderToolSubBar();
+      requestRender();
+    }
+
+    function clearPendingTouch() {
+      if (touchDelayTimer) {
+        clearTimeout(touchDelayTimer);
+        touchDelayTimer = null;
+      }
+      pendingTouch = null;
+    }
+
+    function commitPrimaryAction(actionData) {
+      const { clientX, clientY, button, world, isTouch } = actionData;
+      state.hoverWorld = world;
+
+      if (button === 1 || button === 2) {
+        isPanning = true; lastPan = { x: clientX, y: clientY };
+        canvas.classList.add('cursor-grabbing');
+        return;
+      }
+
+      if (state.tool === 'select') {
+        if (state.selectedElement?.kind === 'road') {
+          const selRoad = state.roads.find(r => r.id === state.selectedElement.id);
+          if (selRoad) {
+            const hitR = 14 / Math.max(0.4, state.camera.zoom);
+            const idx = selRoad.points.findIndex(p => dist(p, world) < hitR);
+            if (idx !== -1) {
+              if (isTouch) touchDidMutate = true;
+              state.draggingNode = { roadId: selRoad.id, pointIndex: idx };
+              return;
+            }
+          }
+        }
+        const hit = hitTestElements(world);
+        if (hit) {
+          state.selectedElement = hit;
+          showContextMenuForSelected(clientX, clientY);
+          requestRender();
+          return;
+        }
+        state.selectedElement = null;
+        hideContextMenu();
+        isPanning = true; lastPan = { x: clientX, y: clientY };
+        canvas.classList.add('cursor-grabbing');
+        requestRender();
+      }
+      else if (state.tool === 'terrain') {
+        if (isTouch) touchDidMutate = true;
+        isPainting = true;
+        paintTerrainAt(world.x, world.y);
+      }
+      else if (state.tool === 'road') {
+        if (isTouch) touchDidMutate = true;
+        if (state.roadConfig.mode === 'roundabout') {
+          placeRoundaboutAt(world);
+          return;
+        }
+        if (state.roadConfig.mode === 'freehand') {
+          const startPt = computeRoadPoint(world);
+          state.freehandRoad = {
+            id: uid(), type: state.roadConfig.type, elevation: state.roadConfig.elevation,
+            curveMode: 'freehand', widthScale: state.roadConfig.widthScale,
+            customColor: state.roadConfig.useCustomColor ? state.roadConfig.customColor : null,
+            points: [startPt]
+          };
+          requestRender();
+          return;
+        }
+        // Modo Asistido / Magnético
+        const pt = computeRoadPoint(world);
+        const snapInfo = state.snapPreview;
+        if (!state.drawingRoad) {
+          state.drawingRoad = {
+            id: uid(), type: state.roadConfig.type, elevation: state.roadConfig.elevation,
+            curveMode: state.roadConfig.type === 'runway' ? 'straight' : 'assisted',
+            widthScale: state.roadConfig.widthScale,
+            customColor: state.roadConfig.useCustomColor ? state.roadConfig.customColor : null,
+            startTangent: snapInfo?.tangent || null,
+            points: [pt]
+          };
+          showDrawingBar(`${ROAD_LABELS[state.roadConfig.type]}`);
+        } else {
+          state.drawingRoad.points.push(pt);
+        }
+        requestRender();
+      }
+      else if (state.tool === 'building') {
+        if (isTouch) touchDidMutate = true;
+        if (state.buildingConfig.mode === 'rect') {
+          const angle = state.buildingConfig.alignToRoad
+            ? (findNearestRoadAngle(world) ?? (state.buildingConfig.angleDeg * Math.PI / 180))
+            : (state.buildingConfig.angleDeg * Math.PI / 180);
+          state.draggingRect = { startX: world.x, startY: world.y, endX: world.x, endY: world.y, angle };
+          requestRender();
+        } else if (state.buildingConfig.mode === 'block') {
+          isPainting = true;
+          placeOrderedBlockAt(world.x, world.y);
+        } else if (state.buildingConfig.mode === 'poly') {
+          if (!state.drawingBuildingPoly) {
+            state.drawingBuildingPoly = { points: [world] };
+            showDrawingBar('Complejo poligonal');
+          } else {
+            state.drawingBuildingPoly.points.push(world);
+          }
+          requestRender();
+        }
+      }
+      else if (state.tool === 'zone') {
+        if (isTouch) touchDidMutate = true;
+        if (state.zoneConfig.mode === 'island') {
+          const island = findIslandAtWorld(world.x, world.y);
+          if (!island) { showToast('Toca sobre una isla o tierra firme'); return; }
+          const firstCell = island[0];
+          const idx = state.selectedIslands.findIndex(isl => isl.includes(firstCell));
+          if (idx !== -1) state.selectedIslands.splice(idx, 1);
+          else {
+            if (!state.zoneConfig.multiIsland) state.selectedIslands = [];
+            state.selectedIslands.push(island);
+          }
+          renderToolSubBar();
+          requestRender();
+        } else {
+          if (!state.drawingZone) {
+            state.drawingZone = { points: [world] };
+            showDrawingBar('Frontera manual');
+          } else {
+            state.drawingZone.points.push(world);
+          }
+          requestRender();
+        }
+      }
+      else if (state.tool === 'blip') {
+        if (isTouch) touchDidMutate = true;
+        state.blips.push({
+          id: uid(), type: state.blipConfig.type, x: world.x, y: world.y,
+          label: state.blipConfig.label.trim(),
+          customColor: state.blipConfig.useCustomColor ? state.blipConfig.customColor : null
+        });
+        pushHistory(); requestRender(); showToast('Marcador colocado');
+      }
+      else if (state.tool === 'eraser') {
+        if (isTouch) touchDidMutate = true;
+        eraseAt(world);
+      }
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      closePopovers();
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Regla 3: Si entra un segundo dedo, activar isPinching, cancelar edición y revertir si mutó
+      if (pointers.size >= 2) {
+        isPinching = true;
+        clearPendingTouch();
+
+        // Cancelar cualquier acción en curso
+        isPainting = false;
+        isPanning = false;
+        state.draggingRect = null;
+        state.freehandRoad = null;
+        state.draggingNode = null;
+        canvas.classList.remove('cursor-grabbing');
+        hideContextMenu();
+
+        if (touchDidMutate && gestureRollback) {
+          revertGestureRollback();
+        }
+        touchDidMutate = false;
+        gestureRollback = null;
+
+        const pts = Array.from(pointers.values());
+        pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        pinchStartZoom = state.camera.zoom;
+        lastPan = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        requestRender();
+        return;
+      }
+
+      // Regla 4: Mientras isPinching sea true, ignorar cualquier evento de edición
+      if (isPinching) return;
+
+      const world = screenToWorld(e.clientX, e.clientY);
+      state.hoverWorld = world;
+
+      // Regla 2: Para interacciones táctiles de 1 dedo, diferir 100 ms con snapshot de respaldo
+      if (e.pointerType === 'touch') {
+        gestureRollback = captureGestureRollback();
+        touchDidMutate = false;
+        pendingTouch = {
+          pointerId: e.pointerId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          button: e.button,
+          world,
+          isTouch: true
+        };
+        touchDelayTimer = setTimeout(() => {
+          touchDelayTimer = null;
+          if (!isPinching && pointers.size === 1 && pendingTouch) {
+            const action = pendingTouch;
+            pendingTouch = null;
+            commitPrimaryAction(action);
+          }
+        }, 100);
+        return;
+      }
+
+      // Mouse / trackpad: respuesta instantánea sin retardo
+      commitPrimaryAction({
+        clientX: e.clientX,
+        clientY: e.clientY,
+        button: e.button,
+        world,
+        isTouch: false
+      });
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Regla 3 y 5: Zoom centrado en el punto medio + paneo fluido con 2 dedos en cualquier herramienta
+      if (isPinching) {
+        if (pointers.size >= 2) {
+          const pts = Array.from(pointers.values());
+          const newDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+
+          const worldBefore = screenToWorld(lastPan.x, lastPan.y);
+          const nextZoom = Math.max(0.18, Math.min(3.5, pinchStartZoom * (newDist / (pinchStartDist || 1))));
+          state.camera.zoom = nextZoom;
+
+          // Mantener el punto del mundo bajo el punto medio entre ambos dedos
+          state.camera.x = worldBefore.x - (mid.x - viewW / 2) / state.camera.zoom;
+          state.camera.y = worldBefore.y - (mid.y - viewH / 2) / state.camera.zoom;
+
+          lastPan = mid;
+          updateHUD();
+          requestRender();
+        }
+        return;
+      }
+
+      // Regla 2: Si el dedo único se mueve > 9 px en herramientas de arrastre/dibujo, activar edición
+      if (pendingTouch && pendingTouch.pointerId === e.pointerId && pointers.size === 1) {
+        const moveDist = Math.hypot(e.clientX - pendingTouch.clientX, e.clientY - pendingTouch.clientY);
+        const isDragTool =
+          state.tool === 'terrain' ||
+          state.tool === 'select' ||
+          state.tool === 'eraser' ||
+          (state.tool === 'road' && state.roadConfig.mode === 'freehand') ||
+          (state.tool === 'building' && (state.buildingConfig.mode === 'rect' || state.buildingConfig.mode === 'block'));
+
+        if (moveDist > 9 && isDragTool) {
+          const action = pendingTouch;
+          clearPendingTouch();
+          commitPrimaryAction(action);
+        } else {
+          return;
+        }
+      }
+
+      const world = screenToWorld(e.clientX, e.clientY);
+      state.hoverWorld = world;
+
+      if (state.draggingNode) {
+        const r = state.roads.find(rd => rd.id === state.draggingNode.roadId);
+        if (r) { r.points[state.draggingNode.pointIndex] = { x: world.x, y: world.y }; roadsDirty = true; requestRender(); }
+        return;
+      }
+
+      if (state.freehandRoad) {
+        const pts = state.freehandRoad.points;
+        const last = pts[pts.length - 1];
+        if (dist(last, world) > 6 / Math.max(0.4, state.camera.zoom)) {
+          pts.push(world);
+          requestRender();
+        }
+        return;
+      }
+
+      if (state.draggingRect) {
+        state.draggingRect.endX = world.x; state.draggingRect.endY = world.y;
+        requestRender();
+        return;
+      }
+
+      if (isPanning) {
+        state.camera.x -= (e.clientX - lastPan.x) / state.camera.zoom;
+        state.camera.y -= (e.clientY - lastPan.y) / state.camera.zoom;
+        lastPan = { x: e.clientX, y: e.clientY };
+        requestRender();
+        return;
+      }
+
+      if (isPainting && state.tool === 'terrain') paintTerrainAt(world.x, world.y);
+      else if (isPainting && state.tool === 'building' && state.buildingConfig.mode === 'block') placeOrderedBlockAt(world.x, world.y);
+      else if (state.tool === 'road') { computeRoadPoint(world); requestRender(); }
+      else if (state.tool === 'terrain' || state.tool === 'building' || state.drawingZone) requestRender();
+    });
+
+    function endPointer(e) {
+      const isCancel = e.type === 'pointercancel';
+      pointers.delete(e.pointerId);
+
+      // Regla 4: Mientras isPinching sea true, ignorar edición y recién liberar cuando pointers.size === 0
+      if (isPinching) {
+        clearPendingTouch();
+        if (pointers.size === 0) {
+          isPinching = false;
+          gestureRollback = null;
+          touchDidMutate = false;
+        }
+        return;
+      }
+
+      // Regla 2: Tap rápido (< 100 ms) con 1 solo dedo -> ejecutar acción al levantar (salvo cancel)
+      if (pendingTouch && pendingTouch.pointerId === e.pointerId) {
+        const action = pendingTouch;
+        clearPendingTouch();
+        if (!isCancel) {
+          commitPrimaryAction(action);
+        }
+      }
+
+      // Finalizar trazo de vía en modo Libre con simplificación + suavizado automático
+      if (state.freehandRoad) {
+        const fr = state.freehandRoad;
+        state.freehandRoad = null;
+        if (fr.points.length >= 2) {
+          const endPt = computeRoadPoint(fr.points[fr.points.length - 1]);
+          fr.points[fr.points.length - 1] = endPt;
+          const eps = 10 / Math.max(0.5, state.camera.zoom);
+          const simplified = simplifyRDP(fr.points, eps);
+          fr.points = fr.type === 'runway' ? [simplified[0], simplified[simplified.length - 1]] : smoothChaikin(simplified, 2);
+          state.roads.push(fr);
+          roadsDirty = true;
+          let removed = 0;
+          if (state.roadConfig.autoClearBuildings && fr.elevation >= 0) {
+            removed = pruneBuildingsUnderRoads([fr]);
+          }
+          pushHistory();
+          showToast(removed > 0 ? `Vía libre (${removed} bloques limpiados)` : 'Vía creada');
+        }
+        requestRender();
+      }
+
+      if (state.draggingNode) {
+        const r = state.roads.find(rd => rd.id === state.draggingNode.roadId);
+        state.draggingNode = null;
+        roadsDirty = true;
+        if (r && state.roadConfig.autoClearBuildings && r.elevation >= 0) pruneBuildingsUnderRoads([r]);
+        pushHistory(); requestRender();
+      }
+
+      if (state.draggingRect) {
+        const dr = state.draggingRect;
+        state.draggingRect = null;
+        const cx = (dr.startX + dr.endX) / 2, cy = (dr.startY + dr.endY) / 2;
+        const cos = Math.cos(-dr.angle), sin = Math.sin(-dr.angle);
+        const dx = dr.endX - dr.startX, dy = dr.endY - dr.startY;
+        const w = Math.max(12, Math.abs(dx * cos - dy * sin));
+        const h = Math.max(12, Math.abs(dx * sin + dy * cos));
+        if (!collidesWithAnyRoad(cx, cy, Math.min(w, h) * 0.35)) {
+          state.buildings.push({
+            id: uid(), kind: 'rect', x: cx, y: cy, w, h, angle: dr.angle,
+            customColor: state.buildingConfig.useCustomColor ? state.buildingConfig.customColor : null
+          });
+          pushHistory();
+        } else {
+          showToast('No se puede colocar sobre una vía');
+        }
+        requestRender();
+      }
+
+      if (isPainting) { isPainting = false; pushHistory(); }
+      if (isPanning) { isPanning = false; canvas.classList.remove('cursor-grabbing'); }
+
+      if (pointers.size === 0) {
+        gestureRollback = null;
+        touchDidMutate = false;
+      }
+    }
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+
+    canvas.addEventListener('dblclick', () => {
+      if (state.drawingRoad || state.drawingZone || state.drawingBuildingPoly) finishDrawing();
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const before = screenToWorld(e.clientX, e.clientY);
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      state.camera.zoom = Math.max(0.18, Math.min(3.5, state.camera.zoom * factor));
+      const after = screenToWorld(e.clientX, e.clientY);
+      state.camera.x += (before.x - after.x);
+      state.camera.y += (before.y - after.y);
+      updateHUD(); requestRender();
+    }, { passive: false });
+
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    // =========================================================================
+    // 12. HIT-TEST, BORRADOR Y FINALIZAR TRAZOS
+    // =========================================================================
+    function hitTestElements(world) {
+      const tol = 18 / Math.max(0.4, state.camera.zoom);
+      for (let i = state.blips.length - 1; i >= 0; i--) {
+        if (dist(state.blips[i], world) < tol) return { kind: 'blip', id: state.blips[i].id };
+      }
+      for (let i = state.roads.length - 1; i >= 0; i--) {
+        const r = state.roads[i];
+        const sampled = getRoadSampledPoints(r);
+        for (let j = 0; j < sampled.length - 1; j++) {
+          if (pointToSegmentDist(world, sampled[j], sampled[j + 1]) < tol * 0.75) return { kind: 'road', id: r.id };
+        }
+      }
+      for (let i = state.buildings.length - 1; i >= 0; i--) {
+        const b = state.buildings[i];
+        if (b.kind === 'poly' && pointInPolygon(world, b.points)) return { kind: 'building', id: b.id };
+        if (b.kind !== 'poly' && dist(b, world) < Math.max(b.w, b.h) * 0.6) return { kind: 'building', id: b.id };
+      }
+      const gx = Math.floor(world.x / CELL_SIZE), gy = Math.floor(world.y / CELL_SIZE);
+      const cellIdx = gy * GRID_W + gx;
+      for (let i = state.zones.length - 1; i >= 0; i--) {
+        const z = state.zones[i];
+        if (z.mode === 'island' && z.cells?.includes(cellIdx)) return { kind: 'zone', id: z.id };
+        if (z.mode === 'polygon' && pointInPolygon(world, z.points)) return { kind: 'zone', id: z.id };
+      }
+      return null;
+    }
+
+    function eraseAt(world) {
+      const hit = hitTestElements(world);
+      if (!hit) return;
+      if (hit.kind === 'blip') state.blips = state.blips.filter(x => x.id !== hit.id);
+      else if (hit.kind === 'road') { state.roads = state.roads.filter(x => x.id !== hit.id); roadsDirty = true; }
+      else if (hit.kind === 'building') state.buildings = state.buildings.filter(x => x.id !== hit.id);
+      else if (hit.kind === 'zone') { state.zones = state.zones.filter(x => x.id !== hit.id); zonesDirty = true; }
+      pushHistory(); requestRender(); showToast('Eliminado');
+    }
+
+    function showDrawingBar(text) {
+      document.getElementById('drawingStatusText').textContent = text;
+      document.getElementById('drawingBar').classList.remove('hidden');
+    }
+    function hideDrawingBar() { document.getElementById('drawingBar').classList.add('hidden'); }
+
+    function finishDrawing() {
+      if (state.drawingRoad) {
+        if (state.drawingRoad.points.length >= 2) {
+          state.roads.push(state.drawingRoad);
+          roadsDirty = true;
+          let removed = 0;
+          if (state.roadConfig.autoClearBuildings && state.drawingRoad.elevation >= 0) {
+            removed = pruneBuildingsUnderRoads([state.drawingRoad]);
+          }
+          pushHistory();
+          showToast(removed > 0 ? `Vía creada (${removed} bloques limpiados)` : 'Vía creada');
+        }
+        state.drawingRoad = null; hideDrawingBar(); requestRender();
+      } else if (state.drawingBuildingPoly) {
+        if (state.drawingBuildingPoly.points.length >= 3) {
+          state.buildings.push({
+            id: uid(), kind: 'poly', points: state.drawingBuildingPoly.points,
+            customColor: state.buildingConfig.useCustomColor ? state.buildingConfig.customColor : null
+          });
+          pushHistory(); showToast('Bloque creado');
+        }
+        state.drawingBuildingPoly = null; hideDrawingBar(); requestRender();
+      } else if (state.drawingZone) {
+        if (state.drawingZone.points.length >= 3) {
+          state.zones.push({
+            id: uid(), name: state.zoneConfig.name || 'Zona',
+            color: state.zoneConfig.color, opacity: state.zoneConfig.opacity,
+            borderStyle: state.zoneConfig.borderStyle, zoneType: state.zoneConfig.zoneType,
+            mode: 'polygon', points: state.drawingZone.points
+          });
+          zonesDirty = true;
+          pushHistory(); showToast('Zona creada');
+        }
+        state.drawingZone = null; hideDrawingBar(); requestRender();
+      }
+    }
+
+    function cancelDrawing() {
+      state.drawingRoad = null; state.freehandRoad = null;
+      state.drawingZone = null; state.drawingBuildingPoly = null;
+      hideDrawingBar(); requestRender();
+    }
+
+    function undoLastPoint() {
+      const active = state.drawingRoad || state.drawingZone || state.drawingBuildingPoly;
+      if (active && active.points.length > 1) { active.points.pop(); requestRender(); }
+      else cancelDrawing();
+    }
+
+    document.getElementById('btnFinishDrawing').addEventListener('click', finishDrawing);
+    document.getElementById('btnCancelDrawing').addEventListener('click', cancelDrawing);
+    document.getElementById('btnUndoPoint').addEventListener('click', undoLastPoint);
+
+    // =========================================================================
+    // 13. SUB-BARRA FLOTANTE MÍNIMA + MENÚ CONTEXTUAL JUNTO AL ELEMENTO
+    // =========================================================================
+    const toolSubBar = document.getElementById('toolSubBar');
+    const toolExtraPopover = document.getElementById('toolExtraPopover');
+    const contextMenu = document.getElementById('contextMenu');
+
+    function renderToolSubBar() {
+      toolExtraPopover.classList.add('hidden');
+      if (state.tool === 'select' || state.tool === 'eraser') {
+        toolSubBar.classList.add('hidden');
+        return;
+      }
+      toolSubBar.classList.remove('hidden');
+
+      if (state.tool === 'terrain') {
+        const tb = state.terrainBrush;
+        toolSubBar.innerHTML = `
+          <button id="tbSculpt" class="chip-btn ${tb.action==='sculpt'?'active':''}">Esculpir</button>
+          <button id="tbPaint" class="chip-btn ${tb.action==='paint'?'active':''}">Pintar</button>
+          <div class="w-px h-6 bg-[#363b47]"></div>
+          ${tb.action === 'sculpt' ? `
+            <button data-st="${TERRAIN.LAND}" class="st-btn chip-btn ${tb.sculptType===TERRAIN.LAND?'active':''}">Tierra</button>
+            <button data-st="${TERRAIN.WATER}" class="st-btn chip-btn ${tb.sculptType===TERRAIN.WATER?'active':''}">Agua</button>
+          ` : `
+            <button data-pt="${TERRAIN.SAND}" class="pt-btn chip-btn ${tb.paintType===TERRAIN.SAND?'active':''}">Arena</button>
+            <button data-pt="${TERRAIN.PARK}" class="pt-btn chip-btn ${tb.paintType===TERRAIN.PARK?'active':''}">Parque</button>
+            <button data-pt="${TERRAIN.MOUNTAIN}" class="pt-btn chip-btn ${tb.paintType===TERRAIN.MOUNTAIN?'active':''}">Monte</button>
+            <button data-pt="${TERRAIN.URBAN}" class="pt-btn chip-btn ${tb.paintType===TERRAIN.URBAN?'active':''}">Urbano</button>
+            <button data-pt="custom" class="pt-btn chip-btn ${tb.paintType==='custom'?'active':''}">Color</button>
+            ${tb.paintType === 'custom' ? `<input id="inpTerrainCol" type="color" value="${tb.customColor}" />` : ''}
+          `}
+          <div class="w-px h-6 bg-[#363b47]"></div>
+          <input id="inpTSize" type="range" min="1" max="22" value="${tb.size}" class="w-20" title="Tamaño de pincel" />
+          ${tb.action === 'sculpt' ? `<button id="btnCoastExtra" class="chip-btn px-2" title="Moldeador de costas">⚙</button>` : ''}
+        `;
+        document.getElementById('tbSculpt').onclick = () => { tb.action = 'sculpt'; renderToolSubBar(); };
+        document.getElementById('tbPaint').onclick = () => { tb.action = 'paint'; renderToolSubBar(); };
+        toolSubBar.querySelectorAll('.st-btn').forEach(b => b.onclick = () => { tb.sculptType = Number(b.dataset.st); renderToolSubBar(); });
+        toolSubBar.querySelectorAll('.pt-btn').forEach(b => b.onclick = () => { tb.paintType = b.dataset.pt === 'custom' ? 'custom' : Number(b.dataset.pt); renderToolSubBar(); });
+        if (document.getElementById('inpTerrainCol')) document.getElementById('inpTerrainCol').oninput = e => tb.customColor = e.target.value;
+        document.getElementById('inpTSize').oninput = e => { tb.size = Number(e.target.value); requestRender(); };
+        if (document.getElementById('btnCoastExtra')) {
+          document.getElementById('btnCoastExtra').onclick = (e) => {
+            e.stopPropagation();
+            if (!toolExtraPopover.classList.contains('hidden')) { toolExtraPopover.classList.add('hidden'); return; }
+            toolExtraPopover.innerHTML = `
+              <label class="flex items-center justify-between cursor-pointer font-semibold">
+                <span>Moldeador de costas</span>
+                <input id="chkCoast" type="checkbox" ${tb.coastShaper?'checked':''} class="accent-blue-500" />
+              </label>
+              <div>
+                <div class="flex justify-between text-zinc-400 mb-1"><span>Irregularidad</span><span id="vRough">${tb.roughness}%</span></div>
+                <input id="rRough" type="range" min="0" max="100" value="${tb.roughness}" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-zinc-400 mb-1"><span>Detalle</span><span id="vFreq">${tb.frequency}%</span></div>
+                <input id="rFreq" type="range" min="10" max="100" value="${tb.frequency}" class="w-full" />
+              </div>
+            `;
+            toolExtraPopover.classList.remove('hidden');
+            document.getElementById('chkCoast').onchange = e => tb.coastShaper = e.target.checked;
+            document.getElementById('rRough').oninput = e => { tb.roughness = Number(e.target.value); document.getElementById('vRough').textContent = tb.roughness + '%'; };
+            document.getElementById('rFreq').oninput = e => { tb.frequency = Number(e.target.value); document.getElementById('vFreq').textContent = tb.frequency + '%'; };
+          };
+        }
+      }
+      else if (state.tool === 'road') {
+        const rc = state.roadConfig;
+        const types = ['highway', 'ramp', 'avenue', 'street', 'dirt', 'rail', 'runway', 'taxiway'];
+        toolSubBar.innerHTML = `
+          <button data-rm="assisted" class="rm-btn chip-btn ${rc.mode==='assisted'?'active':''}" title="Curvas suaves automáticas con imán">Asistido</button>
+          <button data-rm="freehand" class="rm-btn chip-btn ${rc.mode==='freehand'?'active':''}" title="Arrastra libremente y suaviza al soltar">Libre</button>
+          <button data-rm="roundabout" class="rm-btn chip-btn ${rc.mode==='roundabout'?'active':''}" title="Rotonda en 1 clic">Rotonda</button>
+          <div class="w-px h-6 bg-[#363b47]"></div>
+          <select id="selRoadType" class="mini-input font-semibold cursor-pointer">
+            ${types.map(k => `<option value="${k}" ${rc.type===k?'selected':''}>${ROAD_LABELS[k]}</option>`).join('')}
+          </select>
+          <button data-el="-1" class="el-btn chip-btn px-2 ${rc.elevation===-1?'active':''}">Túnel</button>
+          <button data-el="0" class="el-btn chip-btn px-2 ${rc.elevation===0?'active':''}">Suelo</button>
+          <button data-el="1" class="el-btn chip-btn px-2 ${rc.elevation===1?'active':''}">Puente</button>
+          <button id="btnRoadExtra" class="chip-btn px-2" title="Ancho, color y ajustes">⚙</button>
+        `;
+        toolSubBar.querySelectorAll('.rm-btn').forEach(b => b.onclick = () => { rc.mode = b.dataset.rm; cancelDrawing(); renderToolSubBar(); requestRender(); });
+        document.getElementById('selRoadType').onchange = e => rc.type = e.target.value;
+        toolSubBar.querySelectorAll('.el-btn').forEach(b => b.onclick = () => { rc.elevation = Number(b.dataset.el); renderToolSubBar(); });
+        document.getElementById('btnRoadExtra').onclick = (e) => {
+          e.stopPropagation();
+          if (!toolExtraPopover.classList.contains('hidden')) { toolExtraPopover.classList.add('hidden'); return; }
+          toolExtraPopover.innerHTML = `
+            <div>
+              <div class="flex justify-between text-zinc-400 mb-1"><span>Ancho</span><span id="vRW">${Math.round(rc.widthScale*100)}%</span></div>
+              <input id="rRW" type="range" min="0.5" max="2.0" step="0.1" value="${rc.widthScale}" class="w-full" />
+            </div>
+            ${rc.mode === 'roundabout' ? `
+              <div>
+                <div class="flex justify-between text-zinc-400 mb-1"><span>Radio rotonda</span><span id="vRR">${rc.roundaboutRadius}</span></div>
+                <input id="rRR" type="range" min="18" max="120" value="${rc.roundaboutRadius}" class="w-full" />
+              </div>
+            ` : ''}
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>Imán a vías</span><input id="cSnap" type="checkbox" ${rc.snap?'checked':''} class="accent-blue-500" />
+            </label>
+            <label class="flex items-center justify-between cursor-pointer">
+              <span>Auto-limpiar bloques</span><input id="cClean" type="checkbox" ${rc.autoClearBuildings?'checked':''} class="accent-blue-500" />
+            </label>
+            <div class="flex items-center justify-between">
+              <label class="flex items-center gap-2 cursor-pointer"><input id="cRCol" type="checkbox" ${rc.useCustomColor?'checked':''} class="accent-blue-500" /><span>Color propio</span></label>
+              <input id="iRCol" type="color" value="${rc.customColor}" />
+            </div>
+          `;
+          toolExtraPopover.classList.remove('hidden');
+          document.getElementById('rRW').oninput = e => { rc.widthScale = Number(e.target.value); document.getElementById('vRW').textContent = Math.round(rc.widthScale*100) + '%'; };
+          if (document.getElementById('rRR')) document.getElementById('rRR').oninput = e => { rc.roundaboutRadius = Number(e.target.value); document.getElementById('vRR').textContent = rc.roundaboutRadius; requestRender(); };
+          document.getElementById('cSnap').onchange = e => rc.snap = e.target.checked;
+          document.getElementById('cClean').onchange = e => rc.autoClearBuildings = e.target.checked;
+          document.getElementById('cRCol').onchange = e => rc.useCustomColor = e.target.checked;
+          document.getElementById('iRCol').oninput = e => { rc.customColor = e.target.value; rc.useCustomColor = true; document.getElementById('cRCol').checked = true; };
+        };
+      }
+      else if (state.tool === 'building') {
+        const bc = state.buildingConfig;
+        toolSubBar.innerHTML = `
+          <button data-bm="rect" class="bm-btn chip-btn ${bc.mode==='rect'?'active':''}">Arrastrar</button>
+          <button data-bm="block" class="bm-btn chip-btn ${bc.mode==='block'?'active':''}">Ordenado</button>
+          <button data-bm="poly" class="bm-btn chip-btn ${bc.mode==='poly'?'active':''}">Polígono</button>
+          <div class="w-px h-6 bg-[#363b47]"></div>
+          <button id="btnBAlign" class="chip-btn ${bc.alignToRoad?'active':''}" title="Alinear a la calle más cercana">Alinear</button>
+          ${bc.mode === 'block' ? `<input id="inpBSize" type="range" min="14" max="58" value="${bc.size}" class="w-16" title="Tamaño" />` : ''}
+          <input id="inpBCol" type="color" value="${bc.customColor}" title="Color propio" />
+          ${bc.useCustomColor ? `<button id="btnBColReset" class="chip-btn px-2 text-[11px]">Auto</button>` : ''}
+        `;
+        toolSubBar.querySelectorAll('.bm-btn').forEach(b => b.onclick = () => { bc.mode = b.dataset.bm; cancelDrawing(); renderToolSubBar(); });
+        document.getElementById('btnBAlign').onclick = () => { bc.alignToRoad = !bc.alignToRoad; renderToolSubBar(); };
+        if (document.getElementById('inpBSize')) document.getElementById('inpBSize').oninput = e => bc.size = Number(e.target.value);
+        document.getElementById('inpBCol').oninput = e => { bc.customColor = e.target.value; bc.useCustomColor = true; renderToolSubBar(); };
+        if (document.getElementById('btnBColReset')) document.getElementById('btnBColReset').onclick = () => { bc.useCustomColor = false; renderToolSubBar(); };
+      }
+      else if (state.tool === 'zone') {
+        const zc = state.zoneConfig;
+        toolSubBar.innerHTML = `
+          <button id="zIsland" class="chip-btn ${zc.mode==='island'?'active':''}">Por Isla(s)</button>
+          <button id="zPoly" class="chip-btn ${zc.mode==='polygon'?'active':''}">Polígono</button>
+          <input id="zName" type="text" value="${zc.name}" placeholder="Nombre" class="mini-input w-28" />
+          <input id="zCol" type="color" value="${zc.color}" />
+          ${zc.mode === 'island' ? `
+            <button id="zConfirm" class="chip-btn bg-emerald-600 border-emerald-400 text-white" ${state.selectedIslands.length===0?'disabled':''}>
+              Crear (${state.selectedIslands.length})
+            </button>
+          ` : ''}
+        `;
+        document.getElementById('zIsland').onclick = () => { zc.mode = 'island'; cancelDrawing(); renderToolSubBar(); };
+        document.getElementById('zPoly').onclick = () => { zc.mode = 'polygon'; state.selectedIslands = []; renderToolSubBar(); requestRender(); };
+        document.getElementById('zName').oninput = e => zc.name = e.target.value;
+        document.getElementById('zCol').oninput = e => zc.color = e.target.value;
+        if (document.getElementById('zConfirm')) {
+          document.getElementById('zConfirm').onclick = () => {
+            if (!state.selectedIslands.length) return;
+            state.zones.push({
+              id: uid(), name: zc.name || 'Isla', color: zc.color, opacity: zc.opacity,
+              borderStyle: zc.borderStyle, zoneType: zc.zoneType, mode: 'island',
+              cells: state.selectedIslands.flat()
+            });
+            state.selectedIslands = [];
+            zonesDirty = true;
+            pushHistory(); renderToolSubBar(); requestRender(); showToast('Zona creada');
+          };
+        }
+      }
+      else if (state.tool === 'blip') {
+        const bc = state.blipConfig;
+        toolSubBar.innerHTML = `
+          ${Object.entries(BLIP_TYPES).map(([k, v]) => `
+            <button data-bt="${k}" title="${v.label}" class="bt-btn chip-btn px-2 py-1 ${bc.type===k?'active':''}">
+              <span class="w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px]" style="background:${v.bg};color:${v.fg}">${v.icon}</span>
+            </button>
+          `).join('')}
+          <input id="bLbl" type="text" value="${bc.label}" placeholder="Etiqueta" class="mini-input w-24" />
+        `;
+        toolSubBar.querySelectorAll('.bt-btn').forEach(b => b.onclick = () => { bc.type = b.dataset.bt; renderToolSubBar(); });
+        document.getElementById('bLbl').oninput = e => bc.label = e.target.value;
+      }
+    }
+
+    function hideContextMenu() { contextMenu.classList.add('hidden'); }
+
+    function showContextMenuForSelected(clientX, clientY) {
+      const sel = state.selectedElement;
+      if (!sel) { hideContextMenu(); return; }
+
+      if (sel.kind === 'road') {
+        const r = state.roads.find(x => x.id === sel.id);
+        if (!r) return;
+        contextMenu.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <select id="cmRoadType" class="mini-input flex-1">
+              ${Object.entries(ROAD_LABELS).map(([k, v]) => `<option value="${k}" ${r.type===k?'selected':''}>${v}</option>`).join('')}
+            </select>
+            <input id="cmRoadCol" type="color" value="${r.customColor || '#ffffff'}" title="Color propio" />
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button data-el="-1" class="cm-el chip-btn justify-center py-1 text-[11px] ${r.elevation===-1?'active':''}">Túnel</button>
+            <button data-el="0" class="cm-el chip-btn justify-center py-1 text-[11px] ${(!r.elevation||r.elevation===0)?'active':''}">Suelo</button>
+            <button data-el="1" class="cm-el chip-btn justify-center py-1 text-[11px] ${r.elevation===1?'active':''}">Puente</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input id="cmRoadW" type="range" min="0.5" max="2.0" step="0.1" value="${r.widthScale||1}" class="flex-1" title="Ancho" />
+            ${r.customColor ? `<button id="cmRoadReset" class="chip-btn py-1 px-2 text-[11px]">Auto</button>` : ''}
+            <button id="cmDelete" class="chip-btn py-1 px-2 text-rose-300 border-rose-900/70">Borrar</button>
+          </div>
+        `;
+        document.getElementById('cmRoadType').onchange = e => { r.type = e.target.value; roadsDirty = true; pushHistory(); requestRender(); };
+        document.getElementById('cmRoadCol').oninput = e => { r.customColor = e.target.value; roadsDirty = true; requestRender(); };
+        contextMenu.querySelectorAll('.cm-el').forEach(b => b.onclick = () => { r.elevation = Number(b.dataset.el); roadsDirty = true; pushHistory(); showContextMenuForSelected(clientX, clientY); requestRender(); });
+        document.getElementById('cmRoadW').oninput = e => { r.widthScale = Number(e.target.value); roadsDirty = true; requestRender(); };
+        if (document.getElementById('cmRoadReset')) document.getElementById('cmRoadReset').onclick = () => { r.customColor = null; roadsDirty = true; showContextMenuForSelected(clientX, clientY); requestRender(); };
+        document.getElementById('cmDelete').onclick = () => { state.roads = state.roads.filter(x => x.id !== r.id); roadsDirty = true; state.selectedElement = null; hideContextMenu(); pushHistory(); requestRender(); };
+      }
+      else if (sel.kind === 'building') {
+        const b = state.buildings.find(x => x.id === sel.id);
+        if (!b) return;
+        contextMenu.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold">Edificio</span>
+            <div class="flex items-center gap-1.5">
+              <input id="cmBCol" type="color" value="${b.customColor || '#888888'}" />
+              ${b.customColor ? `<button id="cmBReset" class="chip-btn py-1 px-2 text-[11px]">Auto</button>` : ''}
+              <button id="cmDelete" class="chip-btn py-1 px-2 text-rose-300 border-rose-900/70">Borrar</button>
+            </div>
+          </div>
+        `;
+        document.getElementById('cmBCol').oninput = e => { b.customColor = e.target.value; requestRender(); };
+        if (document.getElementById('cmBReset')) document.getElementById('cmBReset').onclick = () => { b.customColor = null; showContextMenuForSelected(clientX, clientY); requestRender(); };
+        document.getElementById('cmDelete').onclick = () => { state.buildings = state.buildings.filter(x => x.id !== b.id); state.selectedElement = null; hideContextMenu(); pushHistory(); requestRender(); };
+      }
+      else if (sel.kind === 'zone') {
+        const z = state.zones.find(x => x.id === sel.id);
+        if (!z) return;
+        contextMenu.innerHTML = `
+          <div class="flex items-center gap-1.5">
+            <input id="cmZName" type="text" value="${z.name}" class="mini-input flex-1" />
+            <input id="cmZCol" type="color" value="${z.color}" />
+          </div>
+          <div class="flex items-center gap-1.5">
+            <select id="cmZBorder" class="mini-input flex-1">
+              <option value="dashed" ${z.borderStyle==='dashed'?'selected':''}>Discontinuo</option>
+              <option value="solid" ${z.borderStyle==='solid'?'selected':''}>Sólido</option>
+              <option value="dotted" ${z.borderStyle==='dotted'?'selected':''}>Punteado</option>
+              <option value="none" ${z.borderStyle==='none'?'selected':''}>Sin borde</option>
+            </select>
+            <button id="cmDelete" class="chip-btn py-1 px-2 text-rose-300 border-rose-900/70">Borrar</button>
+          </div>
+        `;
+        document.getElementById('cmZName').oninput = e => { z.name = e.target.value; requestRender(); };
+        document.getElementById('cmZCol').oninput = e => { z.color = e.target.value; zonesDirty = true; requestRender(); };
+        document.getElementById('cmZBorder').onchange = e => { z.borderStyle = e.target.value; zonesDirty = true; requestRender(); };
+        document.getElementById('cmDelete').onclick = () => { state.zones = state.zones.filter(x => x.id !== z.id); zonesDirty = true; state.selectedElement = null; hideContextMenu(); pushHistory(); requestRender(); };
+      }
+      else if (sel.kind === 'blip') {
+        const b = state.blips.find(x => x.id === sel.id);
+        if (!b) return;
+        contextMenu.innerHTML = `
+          <div class="flex items-center gap-1.5">
+            <input id="cmBLbl" type="text" value="${b.label}" placeholder="Etiqueta" class="mini-input flex-1" />
+            <input id="cmBCol" type="color" value="${b.customColor || (BLIP_TYPES[b.type]?.bg || '#3b82f6')}" />
+            <button id="cmDelete" class="chip-btn py-1 px-2 text-rose-300 border-rose-900/70">Borrar</button>
+          </div>
+        `;
+        document.getElementById('cmBLbl').oninput = e => { b.label = e.target.value; requestRender(); };
+        document.getElementById('cmBCol').oninput = e => { b.customColor = e.target.value; requestRender(); };
+        document.getElementById('cmDelete').onclick = () => { state.blips = state.blips.filter(x => x.id !== b.id); state.selectedElement = null; hideContextMenu(); pushHistory(); requestRender(); };
+      }
+
+      contextMenu.classList.remove('hidden');
+      const rect = contextMenu.getBoundingClientRect();
+      const left = Math.max(12, Math.min(viewW - rect.width - 12, clientX + 14));
+      const top = Math.max(64, Math.min(viewH - rect.height - 110, clientY - rect.height / 2));
+      contextMenu.style.left = left + 'px';
+      contextMenu.style.top = top + 'px';
+    }
+
+    // =========================================================================
+    // 14. MAPA DE EJEMPLO Y GENERADOR
+    // =========================================================================
+    function generateDemoMap() {
+      state.terrain.fill(TERRAIN.WATER);
+      state.terrainPaint.fill(null);
+      state.roads = []; state.buildings = []; state.zones = []; state.blips = [];
+      state.selectedIslands = []; state.selectedElement = null;
+      hideContextMenu();
+
+      for (let y = 12; y < GRID_H - 12; y++) {
+        for (let x = 12; x < GRID_W - 12; x++) {
+          const n = Math.sin(x * 0.09) * 8 + Math.cos(y * 0.11) * 7 + Math.sin((x + y) * 0.05) * 6;
+          const d1 = Math.hypot((x - 82) * 0.95, (y - 92) * 0.8);
+          if (d1 < 54 + n) {
+            state.terrain[y * GRID_W + x] = TERRAIN.LAND;
+            if (d1 > 47 + n) state.terrain[y * GRID_W + x] = TERRAIN.SAND;
+            if (y < 64 && d1 < 35 + n * 0.5) state.terrain[y * GRID_W + x] = TERRAIN.MOUNTAIN;
+            if (Math.hypot(x - 78, y - 92) < 12) state.terrain[y * GRID_W + x] = TERRAIN.PARK;
+          }
+          const d2 = Math.hypot((x - 174) * 1.05, (y - 96) * 0.85);
+          if (d2 < 38 + n * 0.7) {
+            state.terrain[y * GRID_W + x] = TERRAIN.LAND;
+            if (d2 > 33 + n * 0.7) state.terrain[y * GRID_W + x] = TERRAIN.SAND;
+          }
+        }
+      }
+
+      state.roads.push({
+        id: uid(), type: 'highway', elevation: 0, curveMode: 'assisted', widthScale: 1,
+        points: [
+          { x: 540, y: 1200 }, { x: 640, y: 800 }, { x: 1020, y: 760 },
+          { x: 1380, y: 920 }, { x: 1400, y: 1360 }, { x: 1020, y: 1520 },
+          { x: 640, y: 1440 }, { x: 540, y: 1200 }
+        ]
+      });
+      state.roads.push({
+        id: uid(), type: 'highway', elevation: 1, curveMode: 'straight', widthScale: 1,
+        points: [{ x: 1320, y: 1120 }, { x: 1840, y: 1120 }]
+      });
+      state.roads.push(
+        { id: uid(), type: 'avenue', elevation: 0, curveMode: 'assisted', widthScale: 1, points: [{ x: 640, y: 1120 }, { x: 1390, y: 1120 }] },
+        { id: uid(), type: 'avenue', elevation: 0, curveMode: 'straight', widthScale: 1, points: [{ x: 960, y: 760 }, { x: 960, y: 1520 }] },
+        { id: uid(), type: 'street', elevation: 0, curveMode: 'straight', widthScale: 1, points: [{ x: 740, y: 960 }, { x: 1260, y: 960 }] },
+        { id: uid(), type: 'street', elevation: 0, curveMode: 'straight', widthScale: 1, points: [{ x: 740, y: 1290 }, { x: 1260, y: 1290 }] },
+        { id: uid(), type: 'street', elevation: 0, curveMode: 'straight', widthScale: 1, points: [{ x: 1140, y: 840 }, { x: 1140, y: 1440 }] }
+      );
+      state.roads.push(
+        { id: uid(), type: 'runway', elevation: 0, curveMode: 'straight', widthScale: 1, points: [{ x: 1860, y: 1300 }, { x: 2300, y: 1300 }] },
+        { id: uid(), type: 'taxiway', elevation: 0, curveMode: 'assisted', widthScale: 1, points: [{ x: 1920, y: 1300 }, { x: 1920, y: 1230 }, { x: 2220, y: 1230 }, { x: 2220, y: 1300 }] },
+        { id: uid(), type: 'avenue', elevation: 0, curveMode: 'assisted', widthScale: 1, points: [{ x: 1840, y: 1120 }, { x: 2060, y: 1120 }, { x: 2060, y: 900 }] }
+      );
+
+      const gridCoords = [
+        [810, 1020], [860, 1020], [1030, 1020], [1082, 1020], [1200, 1020],
+        [1030, 1185], [1082, 1185], [1200, 1185], [810, 1210], [860, 1210],
+        [1030, 1360], [1082, 1360], [1200, 1360], [1980, 1030], [2140, 1030], [2140, 960]
+      ];
+      for (const [bx, by] of gridCoords) {
+        state.buildings.push({ id: uid(), kind: 'rect', x: bx, y: by, w: 46, h: 36, angle: 0, customColor: null });
+      }
+      state.buildings.push({ id: uid(), kind: 'rect', x: 2070, y: 1190, w: 125, h: 34, angle: 0, customColor: null });
+      pruneBuildingsUnderRoads();
+
+      const eastIsland = findIslandAtWorld(2080, 1140);
+      if (eastIsland) {
+        state.zones.push({
+          id: uid(), name: 'BAHÍA ESTE', color: '#f59e0b', opacity: 0.16,
+          borderStyle: 'dashed', zoneType: 'city', mode: 'island', cells: eastIsland
+        });
+      }
+      state.zones.push({
+        id: uid(), name: 'CENTRO', color: '#3b82f6', opacity: 0.15,
+        borderStyle: 'dashed', zoneType: 'city', mode: 'polygon',
+        points: [{ x: 720, y: 920 }, { x: 1280, y: 920 }, { x: 1320, y: 1380 }, { x: 720, y: 1380 }]
+      });
+
+      state.blips.push(
+        { id: uid(), type: 'police',   x: 1100, y: 1080, label: 'Comisaría' },
+        { id: uid(), type: 'hospital', x: 1030, y: 1260, label: 'Hospital' },
+        { id: uid(), type: 'airport',  x: 2070, y: 1300, label: 'Aeropuerto' },
+        { id: uid(), type: 'port',     x: 1840, y: 1360, label: 'Puerto' }
+      );
+
+      terrainDirty = true; zonesDirty = true; roadsDirty = true; centerView(); pushHistory(); requestRender();
+    }
+
+    function generateRandomArchipelago() {
+      state.terrain.fill(TERRAIN.WATER); state.terrainPaint.fill(null);
+      state.roads = []; state.buildings = []; state.zones = []; state.blips = [];
+      state.selectedIslands = []; state.selectedElement = null; hideContextMenu();
+
+      const numIslands = 3 + Math.floor(Math.random() * 4);
+      const seed = Math.random() * 100;
+      const centers = Array.from({ length: numIslands }, () => ({
+        x: 40 + Math.random() * (GRID_W - 80),
+        y: 35 + Math.random() * (GRID_H - 70),
+        r: 22 + Math.random() * 34
+      }));
+
+      for (let y = 6; y < GRID_H - 6; y++) {
+        for (let x = 6; x < GRID_W - 6; x++) {
+          const n = Math.sin(x * 0.12 + seed) * 7 + Math.cos(y * 0.13 - seed) * 7 + Math.sin((x - y) * 0.07) * 5;
+          for (const c of centers) {
+            const d = Math.hypot(x - c.x, y - c.y);
+            if (d < c.r + n) {
+              state.terrain[y * GRID_W + x] = TERRAIN.LAND;
+              if (d > c.r - 4 + n) state.terrain[y * GRID_W + x] = TERRAIN.SAND;
+              else if (d < c.r * 0.35 && n > 2) state.terrain[y * GRID_W + x] = TERRAIN.MOUNTAIN;
+              else if (n < -4) state.terrain[y * GRID_W + x] = TERRAIN.PARK;
+            }
+          }
+        }
+      }
+      terrainDirty = true; zonesDirty = true; roadsDirty = true; centerView(); pushHistory(); requestRender(); showToast('Archipiélago generado');
+    }
+
+    function centerView() {
+      state.camera.x = WORLD_W / 2; state.camera.y = WORLD_H / 2;
+      const fitZoom = Math.min(viewW / WORLD_W, viewH / WORLD_H) * 0.94;
+      state.camera.zoom = Math.max(0.22, Math.min(1.2, fitZoom));
+      updateHUD(); requestRender();
+    }
+
+    function updateHUD() {
+      const z = document.getElementById('hudZoom');
+      if (z) z.textContent = `${Math.round(state.camera.zoom * 100)}%`;
+    }
+
+    // =========================================================================
+    // 15. PALETA GLOBAL, CAPAS, ARCHIVO Y ATAJOS
+    // =========================================================================
+    const palettePopover = document.getElementById('palettePopover');
+    const menuPopover = document.getElementById('menuPopover');
+
+    function closePopovers() {
+      palettePopover.classList.add('hidden');
+      menuPopover.classList.add('hidden');
+      toolExtraPopover.classList.add('hidden');
+    }
+
+    function renderPalettePopover() {
+      const st = getActiveStyle();
+      const items = [
+        { key: 'water',       label: 'Agua',       val: st.water },
+        { key: 'coastStroke', label: 'Costa',      val: st.coastStroke },
+        { key: 'land',        label: 'Tierra',     val: st.land },
+        { key: 'sand',        label: 'Arena',      val: st.sand },
+        { key: 'park',        label: 'Parques',    val: st.park },
+        { key: 'mountain',    label: 'Monte',      val: st.mountain },
+        { key: 'building',    label: 'Edificios',  val: st.building },
+        { key: 'roadHighway', label: 'Autopistas', val: st.roads.highway.fill },
+        { key: 'roadAvenue',  label: 'Avenidas',   val: st.roads.avenue.fill },
+        { key: 'roadStreet',  label: 'Calles',     val: st.roads.street.fill }
+      ];
+      document.getElementById('paletteList').innerHTML = items.map(it => `
+        <div class="flex items-center justify-between">
+          <span class="text-zinc-300 font-medium">${it.label}</span>
+          <input type="color" data-pkey="${it.key}" value="${it.val}" />
+        </div>
+      `).join('');
+      document.querySelectorAll('#paletteList input').forEach(inp => {
+        inp.oninput = e => { state.styleOverrides[e.target.dataset.pkey] = e.target.value; terrainDirty = true; roadsDirty = true; requestRender(); };
+      });
+    }
+
+    function renderLayersInMenu() {
+      const items = [
+        { key: 'terrain', label: 'Terreno' }, { key: 'grid', label: 'Grilla' },
+        { key: 'zones', label: 'Zonas' },     { key: 'buildings', label: 'Bloques' },
+        { key: 'roads', label: 'Vías' },      { key: 'labels', label: 'Nombres' },
+        { key: 'blips', label: 'Íconos' }
+      ];
+      const terrainOpts = [
+        { key: 'terrainSmoothing', label: 'Suavizar terreno' },
+        { key: 'cleanCoast', label: 'Bordes limpios' }
+      ];
+      document.getElementById('layersList').innerHTML =
+        items.map(it => `
+          <label class="flex items-center gap-1.5 cursor-pointer text-zinc-300">
+            <input type="checkbox" data-layer="${it.key}" ${state.layers[it.key]?'checked':''} class="accent-blue-500" />
+            <span>${it.label}</span>
+          </label>
+        `).join('') +
+        `<div class="col-span-2 border-t border-[#363b47] my-1"></div>` +
+        terrainOpts.map(it => `
+          <label class="col-span-2 flex items-center gap-1.5 cursor-pointer text-zinc-300">
+            <input type="checkbox" data-layer="${it.key}" ${state.layers[it.key]?'checked':''} class="accent-blue-500" />
+            <span>${it.label}</span>
+          </label>
+        `).join('');
+      document.querySelectorAll('#layersList input').forEach(chk => {
+        chk.onchange = () => {
+          state.layers[chk.dataset.layer] = chk.checked;
+          if (chk.dataset.layer === 'cleanCoast') terrainDirty = true;
+          requestRender();
+        };
+      });
+    }
+
+    function exportPNG() {
+      const expCanvas = document.createElement('canvas');
+      expCanvas.width = WORLD_W; expCanvas.height = WORLD_H;
+      const expCtx = expCanvas.getContext('2d');
+      render(expCtx, WORLD_W, WORLD_H, true);
+
+      expCtx.save();
+      expCtx.fillStyle = 'rgba(20, 22, 27, 0.85)';
+      expCtx.fillRect(WORLD_W - 400, WORLD_H - 96, 360, 62);
+      expCtx.fillStyle = '#ffffff';
+      expCtx.font = '700 24px "Oswald", sans-serif';
+      expCtx.fillText(state.projectName.toUpperCase(), WORLD_W - 382, WORLD_H - 60);
+      expCtx.fillStyle = '#a1a1aa';
+      expCtx.font = '500 14px "Inter", sans-serif';
+      expCtx.fillText(`${MAP_STYLES[state.style].name} · Editor de Mapas`, WORLD_W - 382, WORLD_H - 42);
+      expCtx.restore();
+
+      const link = document.createElement('a');
+      link.download = `${state.projectName.replace(/\s+/g, '_').toLowerCase()}_${state.style}.png`;
+      link.href = expCanvas.toDataURL('image/png');
+      link.click();
+      showToast('PNG exportado');
+    }
+
+    function saveJSON() {
+      const payload = {
+        version: 3, projectName: state.projectName, style: state.style,
+        styleOverrides: state.styleOverrides, terrain: Array.from(state.terrain),
+        terrainPaint: state.terrainPaint, roads: state.roads,
+        buildings: state.buildings, zones: state.zones, blips: state.blips
+      };
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${state.projectName.replace(/\s+/g, '_').toLowerCase()}.json`;
+      a.click(); URL.revokeObjectURL(url);
+      showToast('Proyecto guardado');
+    }
+
+    function loadJSON(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = JSON.parse(e.target.result);
+          state.projectName = data.projectName || 'Mapa Cargado';
+          document.getElementById('projectNameInput').value = state.projectName;
+          if (data.style && MAP_STYLES[data.style]) {
+            state.style = data.style;
+            document.getElementById('mapStyleSelect').value = state.style;
+          }
+          state.styleOverrides = data.styleOverrides || {};
+          state.terrain = new Uint8Array(data.terrain || new Uint8Array(GRID_W * GRID_H));
+          state.terrainPaint = data.terrainPaint || new Array(GRID_W * GRID_H).fill(null);
+          state.roads = data.roads || []; state.buildings = data.buildings || [];
+          state.zones = data.zones || []; state.blips = data.blips || [];
+          state.selectedElement = null; state.selectedIslands = []; hideContextMenu();
+          terrainDirty = true; zonesDirty = true; roadsDirty = true; pushHistory(); centerView(); showToast('Proyecto cargado');
+        } catch { showToast('Error al leer JSON'); }
+      };
+      reader.readAsText(file);
+    }
+
+    function setTool(tool) {
+      if (state.drawingRoad || state.drawingZone || state.drawingBuildingPoly) cancelDrawing();
+      state.tool = tool;
+      state.selectedElement = null;
+      hideContextMenu();
+      document.querySelectorAll('[data-tool]').forEach(btn => btn.classList.toggle('active', btn.dataset.tool === tool));
+      canvas.classList.toggle('cursor-crosshair', tool !== 'select');
+      renderToolSubBar();
+      requestRender();
+    }
+
+    document.querySelectorAll('[data-tool]').forEach(btn => btn.onclick = () => setTool(btn.dataset.tool));
+    document.getElementById('mapStyleSelect').onchange = (e) => {
+      state.style = e.target.value;
+      state.styleOverrides = {};
+      state.layers.grid = !!MAP_STYLES[state.style].rules.defaultGrid;
+      terrainDirty = true; zonesDirty = true; roadsDirty = true; requestRender();
+      showToast(MAP_STYLES[state.style].name);
+    };
+    document.getElementById('projectNameInput').oninput = e => state.projectName = e.target.value;
+    document.getElementById('btnUndo').onclick = undo;
+    document.getElementById('btnRedo').onclick = redo;
+    document.getElementById('btnExportPNG').onclick = exportPNG;
+    document.getElementById('btnCenterView').onclick = centerView;
+    document.getElementById('btnZoomIn').onclick = () => { state.camera.zoom = Math.min(3.5, state.camera.zoom * 1.2); updateHUD(); requestRender(); };
+    document.getElementById('btnZoomOut').onclick = () => { state.camera.zoom = Math.max(0.18, state.camera.zoom / 1.2); updateHUD(); requestRender(); };
+
+    document.getElementById('btnPalette').onclick = (e) => {
+      e.stopPropagation();
+      const open = palettePopover.classList.contains('hidden');
+      closePopovers();
+      if (open) { renderPalettePopover(); palettePopover.classList.remove('hidden'); }
+    };
+    document.getElementById('btnResetPalette').onclick = () => {
+      state.styleOverrides = {}; terrainDirty = true; roadsDirty = true; renderPalettePopover(); requestRender(); showToast('Colores restaurados');
+    };
+    document.getElementById('btnMenu').onclick = (e) => {
+      e.stopPropagation();
+      const open = menuPopover.classList.contains('hidden');
+      closePopovers();
+      if (open) { renderLayersInMenu(); menuPopover.classList.remove('hidden'); }
+    };
+
+    document.getElementById('btnSaveJSON').onclick = () => { closePopovers(); saveJSON(); };
+    document.getElementById('inputLoadJSON').onchange = e => { closePopovers(); if (e.target.files[0]) loadJSON(e.target.files[0]); e.target.value = ''; };
+    document.getElementById('btnGenIsland').onclick = () => { closePopovers(); generateRandomArchipelago(); };
+    document.getElementById('btnLoadDemo').onclick = () => { closePopovers(); generateDemoMap(); showToast('Ejemplo cargado'); };
+    document.getElementById('btnNewEmpty').onclick = () => {
+      closePopovers();
+      state.terrain.fill(TERRAIN.WATER); state.terrainPaint.fill(null);
+      state.roads = []; state.buildings = []; state.zones = []; state.blips = [];
+      state.selectedIslands = []; state.selectedElement = null; hideContextMenu();
+      terrainDirty = true; zonesDirty = true; roadsDirty = true; pushHistory(); requestRender(); showToast('Mapa vacío');
+    };
+
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('#palettePopover, #menuPopover, #toolExtraPopover, #btnPalette, #btnMenu, #btnCoastExtra, #btnRoadExtra')) {
+        closePopovers();
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+      if (e.key === 'Enter') { finishDrawing(); return; }
+      if (e.key === 'Escape') { cancelDrawing(); hideContextMenu(); return; }
+      const mapKeys = { v: 'select', t: 'terrain', r: 'road', b: 'building', z: 'zone', m: 'blip', e: 'eraser' };
+      if (mapKeys[e.key.toLowerCase()]) setTool(mapKeys[e.key.toLowerCase()]);
+    });
+
+    window.onload = () => {
+      resizeCanvas();
+      generateDemoMap();
+      renderToolSubBar();
+    };
+  </script>
+</body>
+</html>
